@@ -5,6 +5,10 @@
 # 2026-12-06 の計測（tools/mic_check.py --source reachy --probe、2回）:
 #   録音のタイムスタンプ（Mac が受け取った時刻）は、実際の音より 258 ms 遅い（推定の偏り約 6 ms を含む）。
 #   音楽（110 BPM の合成曲）で測っても 238 ms。WebRTC の受信バッファの分と考えられる。
+#   2 秒ごとに測ると、遅れが 20 ms 単位で階段状に減っていた（--analyze）。パケットが捨てられて音声の時間が
+#   縮んでいたためで、欠けを除いた本当の遅れは約 237 ms。
+# その後、受信バッファを 10 → 80 ms に広げ（robot.webrtc_latency_ms）、欠けた分を無音で埋めるようにした
+# （audio.fill_gaps）。遅れが変わるので、tools/mic_check.py --source reachy --probe で測り直して下の値を直す。
 
 audio:
   source: reachy

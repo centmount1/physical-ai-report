@@ -123,6 +123,9 @@ class Recorder:
             ]
         )
 
+    def write_json(self, name: str, data: dict) -> None:
+        (self.dir / name).write_text(json.dumps(data, indent=2, ensure_ascii=False))
+
     def close(self) -> None:
         self._motion_fh.close()
         self._est_fh.close()

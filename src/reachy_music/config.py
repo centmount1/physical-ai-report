@@ -35,6 +35,7 @@ class AudioCfg:
     ring_seconds: float = 12.0
     input_latency_s: float = 0.0
     silence_rms: float = 1.0e-6
+    fill_gaps: bool = True  # ロボットのマイク: 途中で失われた音声を、時刻を見て無音で埋める
     file: AudioFileCfg = field(default_factory=AudioFileCfg)
     host_mic: HostMicCfg = field(default_factory=HostMicCfg)
 
@@ -134,6 +135,7 @@ class RobotCfg:
     disable_motors_on_exit: bool = True  # 就寝後にモーターを無効（脱力）に戻す
     max_consecutive_errors: int = 3
     transition_s: float = 1.0
+    webrtc_latency_ms: int | None = 80  # ロボットのマイクの受信バッファ [ms]（null = SDK のまま、10 ms）
 
 
 @dataclass

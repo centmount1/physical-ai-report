@@ -73,7 +73,11 @@ flowchart LR
   - ロボットからは、関節角と頭の姿勢が 50 Hz で届きます。SDK は最新の値だけを持ちます。
 - **IK はロボット側で解きます。** Mac が送るのは頭の姿勢（世界座標）です。それをモーター 7 個の角度に直すのは、ロボット側のデーモンです。また、デーモンはモーターの角度から FK で頭の姿勢を求めて送り返します。ログの「実測」はこの値です。
 - **HTTP の API** は、デーモンの状態、アプリが動いていないか、モーターの状態、ソフトの更新の確認に使います。
-- **ロボットのマイク**は WebRTC（GStreamer）で受け取ります。受信バッファのため、音は約 0.26 秒遅れて届きます。
+- **ロボットのマイク**は WebRTC（GStreamer、Opus で 20 ms ごとのパケット）で受け取ります。音は約 0.24 秒遅れて届きます。
+  - SDK の受信バッファは 10 ms です。Wi-Fi では、締め切りに間に合わないパケットが捨てられ、音声の 0.4〜1.2% が失われていました（`tools/mic_check.py` で測定）。
+  - 届いた分だけをつなげると、音声の時間が縮みます。その結果、BPM が高めに出て、拍の位置もずれます。
+  - そこで、受信バッファを 80 ms に広げます（`robot.webrtc_latency_ms`。SDK の設定ファイルは書き換えず、このプロセスの中だけで変えます）。
+  - それでも失われた分は、GStreamer のバッファの時刻（PTS）を見て無音で埋めます（`audio.fill_gaps`、`audio_timing.py`）。
 - **遅れの内訳**: Mac とロボットの往復（ping）は 6〜15 ms です。それに対して、指令してから頭の実測が変わるまでは約 160 ms かかります。遅れのほとんどは、ロボット側の処理（20 ms 周期の制御ループ、モーターの読み書き、状態の配信）とサーボの応答によるものと考えられます。
 
 ## 動作環境
@@ -146,7 +150,7 @@ uv run reachy-music --config config/real.yaml --audio file --wav media/songs/med
 # Mac のマイクで聴く（音楽は別の機器で流す）
 uv run reachy-music --config config/real.yaml --config config/host_mic.yaml
 
-# ロボットのマイクで聴く（WebRTC。約 1.6% の音が欠けるので予備扱い）
+# ロボットのマイクで聴く（WebRTC。欠けた音は無音で埋める）
 uv run reachy-music --config config/real.yaml --config config/reachy_mic.yaml
 ```
 
@@ -168,9 +172,9 @@ SDK の匿名の利用統計を送らない場合は、`DO_NOT_TRACK=1 REACHY_MI
 | コマンド | 内容 |
 |---|---|
 | `uv run python tools/make_songs.py` | デモ曲と拍の正解を作る |
-| `uv run python tools/eval_offline.py media/songs/*.wav` | 本番と同じ窓推論を曲ファイルに走らせ、正解と比べる（ロボット不要）。区間ごとの BPM 誤差、拍子の正解率、位相の誤差、テンポが変わってから追いつくまでの時間を表示 |
+| `uv run python tools/eval_offline.py media/songs/*.wav` | 本番と同じ窓推論を曲ファイルに走らせ、正解と比べる（ロボット不要）。区間ごとの BPM 誤差、拍子の正解率、位相の誤差、テンポが変わってから追いつくまでの時間を表示。`--drop 0.01 --drop-handling compress` または `fill` で、ロボットのマイクで起きる音声の欠けを再現 |
 | `uv run python tools/robot_check.py --robot real` | 起床 → 正面で静止 → 首振りの正弦波で指令 → 実測の遅れを測る → 就寝。`--poses` で各軸の向きを1つずつ確認 |
-| `uv run python tools/mic_check.py --source host_mic --play <曲>` | 音の入力経路の遅れを測る（再生した音と録音の相互相関）。`--source reachy --probe` でロボットのマイクも |
+| `uv run python tools/mic_check.py --source host_mic --play <曲>` | 音の入力経路の遅れを測る（再生した音と録音の相互相関）。2 秒ごとの遅れの変化から、失われた音声の割合も求める。`--source reachy --probe` でロボットのマイクも（`--jitter-ms`、`--no-fill` で比較）。`--analyze <録音.npz>` で保存した録音を後から調べる |
 | `uv run python tools/plot_logs.py --run logs/<日時> ...` | 実行ログから、テンポの追従と技の切り替え、拍との同期（頭が一番下がる時刻と拍のずれ）の図を作る |
 | `uv run python tools/robotics_analysis.py --logs logs/<日時> ...` | 座標系・運動学・動力学の分析（下記）。実機のダンスのログを渡すと、応答のモデルも当てはめる |
 
@@ -201,6 +205,18 @@ SDK の匿名の利用統計を送らない場合は、`DO_NOT_TRACK=1 REACHY_MI
   - Mac のマイクでも 128.0 BPM（信頼度 1.0）で同期しました。
   - メドレーでは各曲を 96.0 / 127.6 / 107.9（3拍子）/ 150.0 BPM と推定し、曲が変わるたびに技が切り替わりました（4回）。
   - 拍との同期（`tools/plot_logs.py`）: 指令は拍より 0.16 秒早く出しています。頭が一番下がる時刻（実測）は、96〜150 BPM の4曲すべてで拍から ±6 ms 以内でした。
+  - 上の実機の結果は、音声ファイルを Mac で再生しながら解析したもの（`--audio file`）と、Mac のマイクで聴いたものです。
+- **ロボットのマイクで起きる音声の欠け**（メドレー、`tools/eval_offline.py --drop`）:
+
+  | 20 ms のパケットを捨てる割合 | 欠けた分の扱い | BPM 誤差の中央値（4曲） | 拍の位置の誤差（4曲） | 150 BPM の曲で ±5 以内 |
+  |---|---|---|---|---|
+  | 0% | — | −0.3〜0.0 | 0〜6 ms | 100% |
+  | 1%（実測と同じくらい） | 詰める | +0.3〜+2.1 | 7〜16 ms | 100% |
+  | 1% | 無音で埋める | −0.2〜0.0 | 0〜6 ms | 100% |
+  | 3% | 詰める | +2.1〜+12.8 | 24〜62 ms | 16% |
+  | 3% | 無音で埋める | −0.3〜0.0 | 0〜7 ms | 100% |
+
+  詰めると BPM が高めに出て、拍の位置もずれます。無音で埋めると、欠けのない場合と同じ精度に戻ります。
 
 ## 設定ファイル
 
@@ -209,7 +225,7 @@ SDK の匿名の利用統計を送らない場合は、`DO_NOT_TRACK=1 REACHY_MI
 | `config/default.yaml` | すべての設定の既定値（説明つき） |
 | `config/real.yaml` | 実機用（遅れの実測値と先読み時間） |
 | `config/host_mic.yaml` | Mac のマイクを使うとき（入力の遅れ 0.05 秒） |
-| `config/reachy_mic.yaml` | ロボットのマイクを使うとき（入力の遅れ 0.25 秒） |
+| `config/reachy_mic.yaml` | ロボットのマイクを使うとき（入力の遅れ 0.25 秒。受信バッファを 80 ms にしたので測り直す） |
 | `config/local.yaml` | 手元だけの設定（ホスト名など。git の管理外） |
 
 `default.yaml` → `local.yaml` → `--config`（複数可、書いた順）の順に読み、後のものほど優先されます。最後に `--set` が上書きします。
@@ -222,6 +238,7 @@ scripts/sim.sh   MuJoCo シミュレーターの起動（キャッシュをプ�
 src/reachy_music/
   app.py           CLI とメインループ（音声・推論・50 Hz 制御のスレッド）
   audio_sources.py 音源（ファイル / Mac のマイク / ロボットのマイク）
+  audio_timing.py  ロボットのマイクで欠けた音声を、時刻を見て無音で埋める
   beat_tracker.py  窓推論と拍の格子の当てはめ
   beat_backends/   beat_this（AI）
   pll.py           拍の時計と先読み

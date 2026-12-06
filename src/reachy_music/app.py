@@ -118,6 +118,9 @@ def run(cfg: Config, duration: float | None = None) -> int:
                 source.stop()
             except Exception:
                 log.exception("failed to stop the audio source")
+            gaps = getattr(source, "gaps", None)
+            if recorder is not None and gaps is not None:
+                recorder.write_json("audio_stats.json", gaps.stats.as_dict())
         if tracker_thread is not None:
             tracker_thread.join(timeout=2.0)
         bridge.stop()

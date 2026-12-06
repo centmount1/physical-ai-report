@@ -5,6 +5,13 @@
 
 正解は <曲>.beats.csv（tools/make_songs.py が書き出す）。結果は logs/eval/<曲>.csv に保存し、
 要約（区間ごとの BPM 誤差、±5 BPM に入った割合、拍子、位相の誤差、テンポが変わってから追いつくまでの時間）を表示する。
+
+--drop で、ロボットのマイク（WebRTC）で起きる音声の抜けを再現する。20 ms のパケットを確率 --drop で捨て、
+  compress: 届いた分だけをつなげる（埋めない場合。音声の時間が縮む）
+  fill:     捨てた分を無音で埋める（audio.fill_gaps と同じ）
+のどちらかで推定する。結果は logs/eval/<曲>_drop<割合>_<方法>.csv に保存する。
+
+    uv run python tools/eval_offline.py media/songs/medley_demo.wav --drop 0.016 --drop-handling compress
 """
 
 from __future__ import annotations
@@ -54,7 +61,36 @@ def segments(bpm: np.ndarray, beats: np.ndarray) -> list[tuple[float, float, flo
     return out
 
 
-def evaluate(wav: Path, cfg, backend, out_dir: Path) -> None:
+PACKET_S = 0.02  # Opus のパケットの長さ
+
+
+class LossyStream:
+    """What the robot-microphone path delivers when 20 ms packets are lost: the samples received up to a time."""
+
+    def __init__(self, audio: np.ndarray, sr: int, drop: float, handling: str, seed: int = 0) -> None:
+        self.sr = sr
+        self.packet = int(PACKET_S * sr)
+        n_packets = len(audio) // self.packet
+        rng = np.random.default_rng(seed)
+        self.dropped = rng.random(n_packets) < drop if drop > 0 else np.zeros(n_packets, dtype=bool)
+        packets = audio[: n_packets * self.packet].reshape(n_packets, self.packet)
+        if handling == "compress":
+            self.audio = packets[~self.dropped].reshape(-1)
+        elif handling == "fill":
+            self.audio = np.where(self.dropped[:, None], 0.0, packets).astype(audio.dtype).reshape(-1)
+        else:
+            raise ValueError(f"unknown drop handling: {handling}")
+        # 時刻 t までに届いたサンプル数（パケット単位で届く）
+        kept = (~self.dropped) if handling == "compress" else np.ones(n_packets, dtype=bool)
+        self._received = np.concatenate([[0], np.cumsum(kept) * self.packet])
+
+    def received_until(self, t: float) -> int:
+        k = min(int(t * self.sr) // self.packet, len(self._received) - 1)
+        return int(self._received[k])
+
+
+def evaluate(wav: Path, cfg, backend, out_dir: Path, drop: float = 0.0, handling: str = "fill",
+             seed: int = 0) -> None:
     import soundfile as sf
     import soxr
 
@@ -67,12 +103,19 @@ def evaluate(wav: Path, cfg, backend, out_dir: Path) -> None:
     sr = cfg.audio.sample_rate
     audio = soxr.resample(audio.mean(axis=1), sr0, sr)
     tracker = BeatTracker(backend, cfg.tracker, sr)
+    stream = LossyStream(audio, sr, drop, handling, seed) if drop > 0 else None
+    if stream is not None:
+        print(f"\n音声の抜けを再現: 20 ms のパケットを {100 * stream.dropped.mean():.1f}% 捨て、{handling}")
 
     rows = []
     t = cfg.tracker.min_window_s
     while t <= len(audio) / sr:
-        start = max(0.0, t - cfg.tracker.window_s)
-        window = audio[int(start * sr): int(t * sr)]
+        if stream is None:
+            start = max(0.0, t - cfg.tracker.window_s)
+            window = audio[int(start * sr): int(t * sr)]
+        else:  # 時刻 t までに届いた音声の、末尾の window_s 秒分（compress では実際より長い時間にまたがる）
+            n = stream.received_until(t)
+            window = stream.audio[max(0, n - int(cfg.tracker.window_s * sr)): n]
         est = tracker.process(window, t_end=t, now=t)
         true_bpm = truth_bpm_at(t, beats, bpm)
         true_meter = int(truth_bpm_at(t, beats, meter_at_beat))
@@ -86,7 +129,8 @@ def evaluate(wav: Path, cfg, backend, out_dir: Path) -> None:
     arr = np.array(rows, dtype=np.float64)
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_csv = out_dir / f"{wav.stem}.csv"
+    tag = f"_drop{100 * drop:g}pct_{handling}" if stream is not None else ""
+    out_csv = out_dir / f"{wav.stem}{tag}.csv"
     with out_csv.open("w", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["t_s", "true_bpm", "true_beats_per_bar", "est_bpm", "confidence", "beats_per_bar", "phase_err_ms",
@@ -130,6 +174,10 @@ def main() -> int:
     ap.add_argument("--out-dir", type=Path, default=ROOT / "logs" / "eval")
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                     help="設定の上書き（例: tracker.tempo_fit=quadratic）")
+    ap.add_argument("--drop", type=float, default=0.0, help="捨てる 20 ms パケットの割合（例: 0.016）")
+    ap.add_argument("--drop-handling", choices=["compress", "fill"], default="fill",
+                    help="捨てた分を詰める（compress）か無音で埋める（fill）か")
+    ap.add_argument("--seed", type=int, default=0, help="どのパケットを捨てるかの乱数の種")
     args = ap.parse_args()
     cfg = load_config([ROOT / "config" / "default.yaml", ROOT / "config" / "local.yaml"])
     for item in args.set:
@@ -139,7 +187,7 @@ def main() -> int:
     backend.warmup(cfg.audio.sample_rate)
     t0 = time.perf_counter()
     for wav in args.wavs:
-        evaluate(wav, cfg, backend, args.out_dir)
+        evaluate(wav, cfg, backend, args.out_dir, args.drop, args.drop_handling, args.seed)
     print(f"\n所要時間 {time.perf_counter() - t0:.0f} 秒")
     return 0
 

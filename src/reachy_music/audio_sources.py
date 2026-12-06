@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
+from reachy_music.audio_timing import GapFiller
 from reachy_music.config import AudioCfg
 from reachy_music.ring_buffer import RingBuffer
 from reachy_music.robot_bridge import RobotBridge
@@ -177,18 +178,26 @@ class HostMicSource(AudioSource):
 
 
 class ReachyMicSource(AudioSource):
-    """The robot's microphone array, read through the RobotBridge (WebRTC for the Wireless robot)."""
+    """The robot's microphone array, read through the RobotBridge (WebRTC for the Wireless robot).
+
+    Wi-Fi で失われたパケットの分は、バッファの時刻（PTS）を見て無音で埋める（audio.fill_gaps）。
+    埋めないと音声の時間が縮み、BPM が高めに出て拍の位置もずれていく（reachy_music.audio_timing）。
+    """
+
+    STATS_EVERY_S = 10.0
 
     def __init__(self, cfg: AudioCfg, bridge: RobotBridge) -> None:
         super().__init__()
         self.cfg = cfg
         self.bridge = bridge
+        self.gaps: GapFiller | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
     def start(self, ring: RingBuffer) -> None:
         in_rate = self.bridge.start_audio()
-        log.info("recording from the robot microphone at %d Hz", in_rate)
+        self.gaps = GapFiller(in_rate) if self.cfg.fill_gaps else None
+        log.info("recording from the robot microphone at %d Hz (fill gaps: %s)", in_rate, self.cfg.fill_gaps)
         self._thread = threading.Thread(target=self._loop, args=(ring, in_rate), daemon=True, name="reachy-mic")
         self._thread.start()
 
@@ -198,28 +207,41 @@ class ReachyMicSource(AudioSource):
         resampler = None
         if in_rate != self.cfg.sample_rate:
             resampler = soxr.ResampleStream(in_rate, self.cfg.sample_rate, 1, dtype="float32")
+        next_stats = time.monotonic() + self.STATS_EVERY_S
+        last_gaps = 0
         while not self._stop.is_set():
             try:
-                sample = self.bridge.read_audio()
+                chunk = self.bridge.read_audio()
             except Exception:
                 log.exception("robot microphone read failed")
                 time.sleep(0.1)
                 continue
-            if sample is None or len(sample) == 0:
+            if chunk is None or len(chunk[0]) == 0:
                 time.sleep(0.005)
                 continue
-            mono = np.asarray(sample, dtype=np.float32)
-            if mono.ndim == 2:
-                mono = mono.mean(axis=1)
+            t_arrival = time.monotonic()
+            data, pts_s = chunk
+            data = np.asarray(data, dtype=np.float32)
+            if self.gaps is not None:
+                data = self.gaps.push(data, pts_s)
+                if t_arrival >= next_stats:
+                    next_stats = t_arrival + self.STATS_EVERY_S
+                    if self.gaps.stats.gaps != last_gaps:
+                        last_gaps = self.gaps.stats.gaps
+                        log.info("robot microphone: %s", self.gaps.stats.summary())
+            mono = data.mean(axis=1) if data.ndim == 2 else data
             if resampler is not None:
                 mono = resampler.resample_chunk(mono)
-            ring.write(mono, time.monotonic() - self.cfg.input_latency_s)
+            # 最後のサンプルが Mac に届いた時刻。そこから入力経路の遅れ（実測）を引く
+            ring.write(mono, t_arrival - self.cfg.input_latency_s)
 
     def stop(self) -> None:
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=1.0)
         self.bridge.stop_audio()
+        if self.gaps is not None:
+            log.info("robot microphone: %s", self.gaps.stats.summary())
 
 
 def make_audio_source(cfg: AudioCfg, bridge: RobotBridge | None = None) -> AudioSource:

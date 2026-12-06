@@ -28,7 +28,7 @@ class RobotBridge(Protocol):
     def close(self) -> None: ...
     # robot microphone (only the real robot / sim with media provide it)
     def start_audio(self) -> int: ...
-    def read_audio(self) -> np.ndarray | None: ...
+    def read_audio(self) -> tuple[np.ndarray, float | None] | None: ...
     def stop_audio(self) -> None: ...
 
 
@@ -67,11 +67,14 @@ class DryRunBridge:
     def start_audio(self) -> int:
         raise RuntimeError("dry-run bridge has no microphone; use --audio file or host_mic")
 
-    def read_audio(self) -> np.ndarray | None:
+    def read_audio(self) -> tuple[np.ndarray, float | None] | None:
         return None
 
     def stop_audio(self) -> None:
         pass
+
+
+_GST_CLOCK_TIME_NONE = 2**64 - 1
 
 
 class ReachyBridge:
@@ -84,6 +87,8 @@ class ReachyBridge:
         self.use_media = use_media
         self._mini = None
         self._create_head_pose = None
+        self._audio_sink = None
+        self._audio_channels = 2
 
     def connect(self) -> None:
         from reachy_mini import ReachyMini
@@ -95,8 +100,37 @@ class ReachyBridge:
             kwargs["connection_mode"] = "localhost_only"
         else:
             kwargs.update(host=self.cfg.host, connection_mode="network")
+        if self.use_media:
+            self._set_default_webrtc_latency()
         log.info("connecting to Reachy Mini (%s)", self.cfg.mode)
         self._mini = ReachyMini(**kwargs)
+        if self.use_media:
+            self._apply_webrtc_latency()
+
+    # ------------------------------------------------------------------ WebRTC receive buffer
+    # SDK の受信バッファ（webrtcbin の latency）は 10 ms。Wi-Fi ではパケットが間に合わずに捨てられるので、
+    # robot.webrtc_latency_ms で広げる。SDK の設定ファイル（~/Library 以下）は書き換えず、このプロセスの中だけで変える。
+    def _set_default_webrtc_latency(self) -> None:
+        ms = self.cfg.webrtc_latency_ms
+        if ms is None:
+            return
+        try:
+            from reachy_mini.media import webrtc_client_gstreamer as wc
+        except Exception:  # GStreamer が無い環境など。メディアなしの接続には影響しない
+            return
+        wc.DEFAULT_WEBRTCBIN_LATENCY_MS = int(ms)  # SDK の設定ファイルに値がなければ、これが使われる
+
+    def _apply_webrtc_latency(self) -> None:
+        """Override the latency on the client that was just created (also wins over the SDK's config file)."""
+        ms = self.cfg.webrtc_latency_ms
+        audio = getattr(self._mini.media, "audio", None)
+        if ms is None or audio is None or not hasattr(audio, "_webrtcbin_latency_ms"):
+            return
+        audio._webrtcbin_latency_ms = int(ms)  # まだ接続の途中なら、つながったときにこの値が使われる
+        webrtcbin = getattr(audio, "_webrtcbin", None)
+        if webrtcbin is not None:  # もうつながっていたら、受信バッファに直接設定する
+            webrtcbin.set_property("latency", int(ms))
+        log.info("WebRTC receive buffer: %d ms", int(ms))
 
     def _pose(self, t: MotionTarget) -> np.ndarray:
         assert self._create_head_pose is not None
@@ -160,10 +194,28 @@ class ReachyBridge:
             raise RuntimeError("ReachyBridge was created without media")
         self._mini.media.start_recording()
         time.sleep(0.2)
+        audio = getattr(self._mini.media, "audio", None)
+        # SDK の get_audio_sample() は時刻（PTS）を返さないので、同じ appsink から時刻つきで取り出す
+        self._audio_sink = getattr(audio, "_appsink_audio", None)
+        self._audio_channels = int(getattr(audio, "CHANNELS", 2))
+        if self._audio_sink is None:
+            log.warning("audio timestamps unavailable: lost packets cannot be filled with silence")
         return int(self._mini.media.get_input_audio_samplerate())
 
-    def read_audio(self) -> np.ndarray | None:
-        return self._mini.media.get_audio_sample()
+    def read_audio(self) -> tuple[np.ndarray, float | None] | None:
+        """The next chunk (float32, one row per frame) and its timestamp in seconds (None if unknown)."""
+        if self._audio_sink is None:
+            data = self._mini.media.get_audio_sample()
+            return None if data is None else (data, None)
+        sample = self._audio_sink.try_pull_sample(20_000_000)  # 最大 20 ms 待つ（SDK と同じ）
+        if sample is None:
+            return None
+        buf = sample.get_buffer()
+        if buf is None:
+            return None
+        data = np.frombuffer(buf.extract_dup(0, buf.get_size()), dtype=np.float32).reshape(-1, self._audio_channels)
+        pts = buf.pts
+        return data, (None if pts is None or pts == _GST_CLOCK_TIME_NONE else pts / 1e9)
 
     def stop_audio(self) -> None:
         try:

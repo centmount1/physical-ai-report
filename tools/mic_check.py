@@ -9,6 +9,13 @@
 録れた音（録音時刻つき）の立ち上がりを相互相関で比べ、録音側のタイムスタンプが何秒遅れているか
 （= audio.input_latency_s に入れる値）を求める。
 --save で録音を WAV に保存する（logs/ 以下、git 管理外）。
+
+遅れは全体の1つの値のほかに、2 秒ずつの区間ごとにも測る。途中で音声が抜けると（WebRTC のパケットが
+受信バッファに間に合わない）、届いた分だけがつながって音声の時間が縮むので、区間ごとの遅れが
+抜けた分ずつ階段状に減っていく。その傾き（ms/s）が、失われた音声の割合になる。
+保存した録音（--save --play の .npz）は --analyze で後から調べられる:
+
+    uv run python tools/mic_check.py --analyze logs/mic_reachy_<日時>.npz
 """
 
 from __future__ import annotations
@@ -87,6 +94,64 @@ def estimate_offset(ref: np.ndarray, ref_t_end: float, mic: np.ndarray, mic_t_en
     return best, best_c
 
 
+def local_lags(ref: np.ndarray, ref_t_end: float, mic: np.ndarray, mic_t_end: float, sr: int,
+               win_s: float = 2.0, step_s: float = 0.5, max_lag: float = 0.6, min_corr: float = 0.3) -> dict:
+    """Latency measured in short windows along the recording, and its trend.
+
+    Returns the window start times [s from the start of the reference], the lag of each window [s], its correlation,
+    and `drift` = slope of the lag [s/s] over windows that correlate well (negative = mic audio is being lost).
+    """
+    hop, n_fft = sr // 200, 512
+    er, em = onset_envelope(ref, sr, hop, n_fft), onset_envelope(mic, sr, hop, n_fft)
+
+    def frame_times(env: np.ndarray, n_samples: int, t_end: float) -> np.ndarray:
+        return t_end - (n_samples - 1 - (np.arange(len(env)) * hop + n_fft / 2)) / sr
+
+    tr, tm = frame_times(er, len(ref), ref_t_end), frame_times(em, len(mic), mic_t_end)
+    rows = []
+    lags = np.arange(-0.1, max_lag, 0.001)
+    for w0 in np.arange(tr[0] + 0.5, tr[-1] - win_s - 0.5, step_s):
+        grid = np.arange(w0, w0 + win_s, 0.001)
+        r = np.interp(grid, tr, er)
+        r = (r - r.mean()) / (r.std() + 1e-12)
+        best, best_c = np.nan, -np.inf
+        for lag in lags:
+            if grid[0] + lag < tm[0] or grid[-1] + lag > tm[-1]:
+                continue
+            m = np.interp(grid + lag, tm, em)
+            c = float(np.mean(r * (m - m.mean()) / (m.std() + 1e-12)))
+            if c > best_c:
+                best, best_c = float(lag), c
+        if np.isfinite(best):
+            rows.append((w0 - tr[0], best, best_c))
+    a = np.array(rows, dtype=np.float64).reshape(-1, 3)
+    good = a[a[:, 2] >= min_corr]
+    drift = float(np.polyfit(good[:, 0], good[:, 1], 1)[0]) if len(good) >= 4 else float("nan")
+    return {"t": a[:, 0], "lag": a[:, 1], "corr": a[:, 2], "good": a[:, 2] >= min_corr, "drift": drift}
+
+
+def print_local_lags(res: dict) -> None:
+    lag_ms = np.round(res["lag"][res["good"]] * 1000).astype(int)
+    if len(lag_ms) == 0:
+        print("区間ごとの遅れ: 測れませんでした")
+        return
+    print(f"区間ごとの遅れ（2 秒ずつ）: {lag_ms.min()}〜{lag_ms.max()} ms、{' '.join(map(str, lag_ms))}")
+    if np.isfinite(res["drift"]):
+        print(f"  遅れの傾き {res['drift'] * 1000:+.1f} ms/s → 失われた音声 約 {max(0.0, -res['drift']) * 100:.1f}%"
+              "（負 = 時間が縮んでいる）")
+
+
+def analyze(path: Path) -> int:
+    d = np.load(path)
+    sr = int(d["sr"])
+    lag, corr = estimate_offset(d["ref"], float(d["ref_t_end"]), d["mic"], float(d["mic_t_end"]), sr)
+    print(f"{path.name}: 全体の遅れ {lag * 1000:.0f} ms（相関 {corr:.2f}）")
+    print_local_lags(local_lags(d["ref"], float(d["ref_t_end"]), d["mic"], float(d["mic_t_end"]), sr))
+    if "gap_stats" in d.files:
+        print(f"  受信の記録: {d['gap_stats'].item()}")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--source", choices=["host_mic", "reachy"], default="host_mic")
@@ -99,8 +164,15 @@ def main() -> int:
     ap.add_argument("--save", action="store_true", help="録音を logs/ に WAV で保存する")
     ap.add_argument("--no-ai", action="store_true", help="beat_this で BPM を推定しない")
     ap.add_argument("--list", action="store_true", help="Mac の入力デバイスを表示して終わる")
+    ap.add_argument("--jitter-ms", type=int,
+                    help="ロボットのマイクの受信バッファ [ms]（robot.webrtc_latency_ms を上書き。SDK の既定は 10）")
+    ap.add_argument("--no-fill", action="store_true", help="失われた音声を無音で埋めない（比較用）")
+    ap.add_argument("--analyze", type=Path, help="保存した録音（.npz）の遅れを調べて終わる")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+    if args.analyze:
+        return analyze(args.analyze)
 
     if args.list:
         import sounddevice as sd
@@ -114,6 +186,10 @@ def main() -> int:
     cfg = load_config([ROOT / "config" / "default.yaml", ROOT / "config" / "local.yaml"])
     cfg.audio.source = args.source
     cfg.audio.input_latency_s = 0.0  # 生のずれを測る
+    if args.jitter_ms is not None:
+        cfg.robot.webrtc_latency_ms = args.jitter_ms
+    if args.no_fill:
+        cfg.audio.fill_gaps = False
     if args.device is not None:
         cfg.audio.host_mic.device = int(args.device) if args.device.isdigit() else args.device
     sr = cfg.audio.sample_rate
@@ -156,6 +232,13 @@ def main() -> int:
             bridge.close()
 
     audio, t_end = mic_ring.latest(args.seconds)
+    gaps = getattr(mic, "gaps", None)
+    if args.source == "reachy":
+        latency = cfg.robot.webrtc_latency_ms
+        print(f"受信バッファ {latency if latency is not None else 'SDK の既定'} ms、"
+              f"抜けの補完 {'あり' if gaps is not None else 'なし'}")
+        if gaps is not None:
+            print(f"  受信の記録: {gaps.stats.summary()}")
     if t_end is None or len(audio) == 0:
         print("結果: 音声が1サンプルも届きませんでした")
         return 1
@@ -178,7 +261,9 @@ def main() -> int:
         print(f"保存: {out.relative_to(ROOT)}")
         if args.play:
             ref, ref_t_end = ref_ring.latest(args.seconds)
-            np.savez_compressed(out.with_suffix(".npz"), mic=audio, mic_t_end=t_end, ref=ref, ref_t_end=ref_t_end, sr=sr)
+            extra = {"gap_stats": np.array(gaps.stats.as_dict(), dtype=object)} if gaps is not None else {}
+            np.savez_compressed(out.with_suffix(".npz"), mic=audio, mic_t_end=t_end, ref=ref, ref_t_end=ref_t_end, sr=sr,
+                                **extra)
 
     if args.play:
         ref, ref_t_end = ref_ring.latest(args.seconds)
@@ -187,6 +272,7 @@ def main() -> int:
             print(f"入力の遅れ: {lag * 1000:.0f} ms（相関 {corr:.2f}）→ audio.input_latency_s の目安")
         except RuntimeError as e:
             print(f"入力の遅れ: 測れませんでした（{e}）")
+        print_local_lags(local_lags(ref, ref_t_end, audio, t_end, sr))
 
     if not args.no_ai and peak >= 0.01:
         from reachy_music.beat_backends import make_backend
