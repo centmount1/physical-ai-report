@@ -132,13 +132,19 @@ def run(cfg: Config, duration: float | None = None, play: str | None = None, sav
         song_offset = None  # ログの t − 曲の中の時刻
         if player is not None:
             player.stop()
-            _, t_end = play_ring.latest(0.0)
-            if recorder is not None and t_end is not None:
-                # 曲の先頭がスピーカーから鳴った時刻（ログの t）。正解の拍と比べるときに使う
-                t_music = t_end - player._pos / player.file_rate
+        # 曲を Mac で鳴らした回は、曲の先頭がスピーカーから鳴った時刻（ログの t）を残す。
+        # 正解の拍と比べるときや、動画に解析画面を重ねるとき（tools/make_video.py）に使う
+        played, played_ring = player, play_ring
+        if played is None and isinstance(source, FileSource) and source.play:
+            played, played_ring = source, ring
+        if played is not None and recorder is not None:
+            _, t_end = played_ring.latest(0.0)
+            if t_end is not None:
+                t_music = t_end - played._pos / played.file_rate
                 song_offset = recorder.relative(t_music) - cfg.audio.file.start_s
-                recorder.write_json("playback.json", {"file": Path(play).name, "file_start_s": cfg.audio.file.start_s,
-                                                      "t_start_s": recorder.relative(t_music)})
+                recorder.write_json("playback.json", {
+                    "file": Path(play or cfg.audio.file.path).name, "file_start_s": cfg.audio.file.start_s,
+                    "t_start_s": recorder.relative(t_music)})
         if source is not None:
             try:
                 source.stop()

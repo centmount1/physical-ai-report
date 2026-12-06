@@ -176,6 +176,7 @@ SDK の匿名の利用統計を送らない場合は、`DO_NOT_TRACK=1 REACHY_MI
 | `uv run python tools/robot_check.py --robot real` | 起床 → 正面で静止 → 首振りの正弦波で指令 → 実測の遅れを測る → 就寝。`--poses` で各軸の向きを1つずつ確認 |
 | `uv run python tools/mic_check.py --source host_mic --play <曲>` | 音の入力経路の遅れを測る（再生した音と録音の相互相関）。2 秒ごとの遅れの変化から、失われた音声の割合も求める。`--source reachy --probe` でロボットのマイクも（`--jitter-ms`、`--fill` / `--no-fill` で比較）。`--analyze <録音.npz>` で保存した録音を後から調べる |
 | `uv run python tools/plot_logs.py --run logs/<日時> ...` | 実行ログから、テンポの追従と技の切り替え、拍との同期（頭が一番下がる時刻と拍のずれ）の図を作る |
+| `uv run python tools/make_video.py --camera <撮影.mov> --run logs/<日時>` | 撮影した動画と実行ログから提出用の動画を作る（タイトル → しくみ → 本番（カメラの映像 ＋ 解析画面 ＋ 字幕）→ 結果 → おわり）。映像と曲は音声の相互相関で自動で合わせ、音声は元の曲に差し替え、位置情報などのメタデータは入れない。`--camera` を省くと灰色の画面で試作 |
 | `uv run python tools/robotics_analysis.py --logs logs/<日時> ...` | 座標系・運動学・動力学の分析（下記）。実機のダンスのログを渡すと、応答のモデルも当てはめる |
 
 ## ロボット工学の観点から
