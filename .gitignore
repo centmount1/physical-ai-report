@@ -1,0 +1,27 @@
+# Python / uv
+.venv/
+.uv-cache/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+
+# プロジェクト内に閉じ込めたキャッシュ（torch / Hugging Face / matplotlib）
+.cache/
+
+# 実行ログ・録音・楽曲（著作権と容量のためコミットしない）
+logs/
+media/
+*.wav
+*.mp3
+*.m4a
+
+# 講義資料（公開リポジトリに載せない）
+docs/*.pdf
+
+# ローカル設定（ロボットの IP などを書く）
+config/local.yaml
+
+# macOS
+.DS_Store
+._*

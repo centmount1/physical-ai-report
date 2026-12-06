@@ -1,0 +1,165 @@
+"""The only place that talks to the Reachy Mini SDK (`reachy_mini`).
+
+他のモジュールは SDK を import しない。これにより dry-run と単体テストができる。
+ロボットのマイク音声も、このブリッジ経由で取得する。
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from typing import Protocol
+
+import numpy as np
+
+from reachy_music.config import RobotCfg
+from reachy_music.types import NEUTRAL, MotionTarget
+
+log = logging.getLogger(__name__)
+
+
+class RobotBridge(Protocol):
+    def connect(self) -> None: ...
+    def start(self) -> None: ...
+    def send(self, target: MotionTarget) -> None: ...
+    def read_head_pose(self) -> np.ndarray | None: ...
+    def stop(self) -> None: ...
+    def close(self) -> None: ...
+    # robot microphone (only the real robot / sim with media provide it)
+    def start_audio(self) -> int: ...
+    def read_audio(self) -> np.ndarray | None: ...
+    def stop_audio(self) -> None: ...
+
+
+class DryRunBridge:
+    """Logs commands instead of moving anything."""
+
+    def __init__(self, log_every: int = 50) -> None:
+        self.sent = 0
+        self.last: MotionTarget | None = None
+        self._log_every = log_every
+
+    def connect(self) -> None:
+        log.info("dry-run: no robot connected")
+
+    def start(self) -> None:
+        log.info("dry-run: start")
+
+    def send(self, target: MotionTarget) -> None:
+        self.sent += 1
+        self.last = target
+        if self._log_every and self.sent % self._log_every == 0:
+            log.debug("dry-run target: %s", target)
+
+    def read_head_pose(self) -> np.ndarray | None:
+        return None
+
+    def stop(self) -> None:
+        log.info("dry-run: stop after %d commands", self.sent)
+
+    def close(self) -> None:
+        pass
+
+    def start_audio(self) -> int:
+        raise RuntimeError("dry-run bridge has no microphone; use --audio file or host_mic")
+
+    def read_audio(self) -> np.ndarray | None:
+        return None
+
+    def stop_audio(self) -> None:
+        pass
+
+
+class ReachyBridge:
+    """Reachy Mini over the SDK: `sim` connects to a local daemon, `real` to the robot over Wi-Fi."""
+
+    def __init__(self, cfg: RobotCfg, use_media: bool = False) -> None:
+        if cfg.mode not in ("sim", "real"):
+            raise ValueError(f"ReachyBridge needs mode sim or real, got {cfg.mode}")
+        self.cfg = cfg
+        self.use_media = use_media
+        self._mini = None
+        self._create_head_pose = None
+
+    def connect(self) -> None:
+        from reachy_mini import ReachyMini
+        from reachy_mini.utils import create_head_pose
+
+        self._create_head_pose = create_head_pose
+        kwargs: dict = {"automatic_body_yaw": False, "media_backend": "default" if self.use_media else "no_media"}
+        if self.cfg.mode == "sim":
+            kwargs["connection_mode"] = "localhost_only"
+        else:
+            kwargs.update(host=self.cfg.host, connection_mode="network")
+        log.info("connecting to Reachy Mini (%s)", self.cfg.mode)
+        self._mini = ReachyMini(**kwargs)
+
+    def _pose(self, t: MotionTarget) -> np.ndarray:
+        assert self._create_head_pose is not None
+        return self._create_head_pose(
+            x=t.x_mm, y=t.y_mm, z=t.z_mm, roll=t.roll_deg, pitch=t.pitch_deg, yaw=t.yaw_deg, mm=True, degrees=True
+        )
+
+    def _goto(self, t: MotionTarget, duration: float) -> None:
+        self._mini.goto_target(
+            head=self._pose(t),
+            antennas=[t.antenna_right_rad, t.antenna_left_rad],
+            duration=duration,
+            body_yaw=t.body_yaw_rad,
+        )
+
+    def start(self) -> None:
+        if self.cfg.wake_on_start:
+            self._mini.wake_up()
+        self._goto(NEUTRAL, self.cfg.transition_s)
+
+    def send(self, target: MotionTarget) -> None:
+        self._mini.set_target(
+            head=self._pose(target),
+            antennas=[target.antenna_right_rad, target.antenna_left_rad],
+            body_yaw=target.body_yaw_rad,
+        )
+
+    def read_head_pose(self) -> np.ndarray | None:
+        return np.asarray(self._mini.get_current_head_pose())
+
+    def stop(self) -> None:
+        if self._mini is None:
+            return
+        try:
+            self._goto(NEUTRAL, self.cfg.transition_s)
+            if self.cfg.sleep_on_exit:
+                self._mini.goto_sleep()
+        except Exception:
+            log.exception("failed to move the robot to its rest pose")
+
+    def close(self) -> None:
+        if self._mini is not None:
+            try:
+                self._mini.__exit__(None, None, None)
+            except Exception:
+                log.exception("error while disconnecting")
+            self._mini = None
+
+    # ------------------------------------------------------------------ microphone
+    def start_audio(self) -> int:
+        if not self.use_media:
+            raise RuntimeError("ReachyBridge was created without media")
+        self._mini.media.start_recording()
+        time.sleep(0.2)
+        return int(self._mini.media.get_input_audio_samplerate())
+
+    def read_audio(self) -> np.ndarray | None:
+        return self._mini.media.get_audio_sample()
+
+    def stop_audio(self) -> None:
+        try:
+            self._mini.media.stop_recording()
+        except Exception:
+            log.exception("failed to stop recording")
+
+
+def make_bridge(cfg: RobotCfg, use_media: bool = False) -> RobotBridge:
+    if cfg.mode == "dry":
+        return DryRunBridge()
+    return ReachyBridge(cfg, use_media=use_media)

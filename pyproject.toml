@@ -1,0 +1,42 @@
+[project]
+name = "reachy-music"
+version = "0.3.0"
+description = "Reachy Mini listens to music, estimates beats and downbeats with AI (beat_this), and dances in sync."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "reachy-mini[mujoco]>=1.15.1,<1.16",
+    "beat-this>=1.1.0",
+    "torch>=2.4",
+    "torchaudio>=2.4",
+    "numpy>=2.2",
+    "soundfile>=0.12",
+    "sounddevice>=0.5",
+    "soxr>=0.5",
+    "pyyaml>=6.0",
+    "matplotlib>=3.9",
+]
+
+[project.optional-dependencies]
+baseline = ["librosa>=0.10"]
+
+[project.scripts]
+reachy-music = "reachy_music.app:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/reachy_music"]
+
+[tool.uv]
+# Mac 本体を汚さないため、キャッシュはプロジェクト内に置き、Python は新しくダウンロードしない
+cache-dir = ".uv-cache"
+python-downloads = "never"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

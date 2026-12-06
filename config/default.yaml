@@ -1,0 +1,90 @@
+# reachy_music の全パラメータ（既定値）。
+# 値を変えたいときは config/local.yaml（git 管理外）に同じ構造で書くか、
+# コマンドラインの --set section.key=value で上書きする。
+# この一覧は src/reachy_music/config.py の既定値と一致させる（tests/test_config.py で確認）。
+
+audio:
+  source: file              # file | host_mic | reachy
+  sample_rate: 16000        # 解析用のサンプリング周波数 [Hz]
+  chunk_s: 0.05             # 音源から読み込む単位 [s]
+  ring_seconds: 12.0        # リングバッファの長さ [s]
+  input_latency_s: 0.0      # 入力経路の遅延 [s]（実測して調整）
+  silence_rms: 1.0e-6       # これ未満は「全ゼロ」（マイク不具合）とみなす
+  file:
+    path: ""                # 解析・再生する音声ファイル
+    play: true              # Mac のスピーカーで再生しながら解析する
+    start_s: 0.0            # 再生開始位置 [s]
+  host_mic:
+    device: null            # sounddevice の入力デバイス（null = 既定）
+
+tracker:
+  backend: beat_this        # beat_this（AI）| librosa（比較用）| metronome（開発用）
+  window_s: 10.0            # 推論に使う直近の音声の長さ [s]
+  min_window_s: 4.0         # これより短いうちは推論しない [s]
+  hop_s: 0.5                # 推論の間隔 [s]
+  edge_margin_s: 0.4        # 窓の末尾から何秒以内の拍を位相基準に使わないか [s]
+  min_bpm: 60.0
+  max_bpm: 180.0
+  min_beats: 4              # 窓内の拍がこれ未満なら推定しない
+  min_downbeats: 3          # 拍子・小節位置の推定に必要なダウンビート数（小節2つ分）
+  min_rms: 0.002            # 窓の音量がこれ未満なら推定しない（無音）
+  device: auto              # auto | cpu | mps
+  checkpoint: final0        # beat_this のモデル
+  metronome:
+    bpm: 120.0
+    beats_per_bar: 4
+
+sync:
+  rate_hz: 50.0             # 制御周期 [Hz]
+  kp_phase: 0.3             # 位相の引き込みゲイン
+  alpha_period: 0.3         # 周期の平滑化係数
+  max_phase_step: 0.08      # 1回の推定で補正する位相の上限
+  lead_s: 0.15              # 動作遅延の先回り時間 [s]（実測して調整）
+  min_confidence: 0.3       # これ未満の推定は位相補正に使わない
+  hold_s: 3.0               # 推定が途絶えても自由走行を続ける時間 [s]
+  fade_s: 1.5               # その後、待機に戻るまでの時間 [s]
+  bar_switch_count: 2       # 小節位置の食い違いが何回続いたら合わせ直すか
+
+choreo:
+  sway_yaw_deg: 14.0        # ① 2拍で1往復する左右の首振り
+  sway_roll_deg: 5.0        # ① 首振りに合わせた傾き
+  bob_z_mm: 6.0             # ① 拍ごとの上下（全振幅）
+  nod_pitch_deg: 6.0        # ① 拍ごとのうなずき
+  pitch_sign: 1.0           # うなずきの向き（逆なら -1）
+  body_yaw_deg: 15.0        # ① 小節で1往復する体の回転
+  antenna_base_deg: 12.0    # ① アンテナの基本の揺れ
+  accent_pitch_deg: 4.0     # ② 拍で強めるうなずき
+  accent_antenna_deg: 30.0  # ② 拍で跳ね上げるアンテナ
+  accent_decay_s: 0.12      # ② アクセントの減衰時定数 [s]
+  downbeat_gain: 2.0        # ② ダウンビートでのアクセント倍率
+  idle_breath_mm: 1.5       # 待機時の「呼吸」の振幅
+  idle_period_s: 4.0        # 待機時の「呼吸」の周期 [s]
+  use_energy: false         # ③ 音量で振幅を変える（任意）
+  energy_min_scale: 0.5     # ③ 音量が最小のときの振幅倍率
+
+safety:
+  max_x_mm: 10.0
+  max_y_mm: 10.0
+  max_z_mm: 12.0
+  max_roll_deg: 12.0
+  max_pitch_deg: 15.0
+  max_yaw_deg: 30.0
+  max_body_yaw_deg: 40.0
+  max_antenna_deg: 70.0
+  max_rate_deg_s: 300.0     # 頭の回転速度の上限
+  max_rate_mm_s: 150.0      # 頭の並進速度の上限
+  max_antenna_rate_deg_s: 900.0
+
+robot:
+  mode: dry                 # dry（ログのみ）| sim（MuJoCo）| real（実機）
+  host: reachy-mini.local   # 実機のホスト名（IP は config/local.yaml か --host で渡す）
+  wake_on_start: true
+  sleep_on_exit: true
+  max_consecutive_errors: 3 # SDK の例外がこの回数続いたら停止する
+  transition_s: 1.0         # 開始・終了時の姿勢遷移の時間 [s]
+
+log:
+  enabled: true
+  dir: logs
+  state_rate_hz: 10.0       # 実測の頭姿勢を記録する頻度 [Hz]
+  status_interval_s: 1.0    # 画面に状態を表示する間隔 [s]
