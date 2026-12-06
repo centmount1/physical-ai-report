@@ -17,9 +17,6 @@ dependencies = [
     "matplotlib>=3.9",
 ]
 
-[project.optional-dependencies]
-baseline = ["librosa>=0.10"]
-
 [project.scripts]
 reachy-music = "reachy_music.app:main"
 

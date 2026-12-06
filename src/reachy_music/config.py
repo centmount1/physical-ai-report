@@ -47,7 +47,7 @@ class MetronomeCfg:
 
 @dataclass
 class TrackerCfg:
-    backend: str = "beat_this"  # beat_this | librosa | metronome
+    backend: str = "beat_this"  # beat_this（AI）| metronome（開発用）
     window_s: float = 10.0
     min_window_s: float = 4.0
     hop_s: float = 0.5

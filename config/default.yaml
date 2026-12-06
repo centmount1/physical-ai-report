@@ -18,7 +18,7 @@ audio:
     device: null            # sounddevice の入力デバイス（null = 既定）
 
 tracker:
-  backend: beat_this        # beat_this（AI）| librosa（比較用）| metronome（開発用）
+  backend: beat_this        # beat_this（AI）| metronome（開発用、固定テンポ）
   window_s: 10.0            # 推論に使う直近の音声の長さ [s]
   min_window_s: 4.0         # これより短いうちは推論しない [s]
   hop_s: 0.5                # 推論の間隔 [s]

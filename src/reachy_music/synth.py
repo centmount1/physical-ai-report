@@ -1,8 +1,8 @@
 """Synthetic test music with known beat and downbeat times.
 
-テストと開発用に、正解の拍・ダウンビート時刻が分かっている合成音源を作る。
-ドラム（キック・スネア・ハイハット）に加え、小節ごとにコードを変えてダウンビートの手がかりにする。
-著作権の心配がなく、実機の初期確認にも使える。
+正解の拍・ダウンビート時刻が分かっている合成音源を作る（著作権の心配がない）。
+- make_track: テスト用の短い一定テンポの曲（ドラム＋コード。小節ごとにコードを変えてダウンビートの手がかりにする）
+- render_song: デモ・評価用の曲（テンポの区間・変化、ベース・パッド・メロディつき。tools/make_songs.py が使う）
 """
 
 from __future__ import annotations
@@ -47,12 +47,9 @@ def make_track(
     beats_per_bar: int = 4,
     seconds: float = 20.0,
     sample_rate: int = 22050,
-    style: str = "drums",
     seed: int = 0,
 ) -> SynthTrack:
-    """Render a synthetic track. `style` is "drums" (drum loop + chords) or "click" (accented metronome)."""
-    if style not in ("drums", "click"):
-        raise ValueError(f"unknown style: {style}")
+    """Render a short constant-tempo test track (drum loop + one chord per bar)."""
     rng = np.random.default_rng(seed)
     n_total = int(seconds * sample_rate)
     out = np.zeros(n_total, dtype=np.float64)
@@ -69,16 +66,9 @@ def make_track(
     hat_noise = rng.standard_normal(int(0.05 * sr))
     hat = np.diff(hat_noise, prepend=0.0) * _env(len(hat_noise), sr, 0.012) * 0.15
 
-    def click(freq: float, gain: float) -> np.ndarray:
-        n = int(0.03 * sr)
-        return np.sin(2 * np.pi * freq * np.arange(n) / sr) * _env(n, sr, 0.008) * gain
-
     for i, tb in enumerate(beats):
         pos = i % beats_per_bar  # 0 = downbeat
         start = int(round(tb * sr))
-        if style == "click":
-            _add(out, click(1500.0 if pos == 0 else 1000.0, 1.0 if pos == 0 else 0.6), start)
-            continue
         # キックは1拍目（4拍子なら3拍目も）、スネアはそれ以外の拍
         if pos == 0 or (beats_per_bar == 4 and pos == 2):
             _add(out, kick * (1.0 if pos == 0 else 0.8), start)
@@ -88,15 +78,14 @@ def make_track(
         _add(out, hat, start)
         _add(out, hat * 0.6, int(round((tb + period / 2) * sr)))
 
-    if style == "drums":
-        bar_len = int(round(period * beats_per_bar * sr))
-        for b, tdb in enumerate(downbeats):
-            chord = _PROGRESSION[b % len(_PROGRESSION)]
-            t = np.arange(bar_len) / sr
-            pad = sum(np.sin(2 * np.pi * f * 2 * t) for f in chord) * 0.06
-            pad *= np.minimum(1.0, t / 0.02) * np.exp(-t / (period * beats_per_bar))
-            bass = np.sin(2 * np.pi * chord[0] / 2 * t) * np.exp(-t / 0.4) * 0.35
-            _add(out, pad + bass, int(round(tdb * sr)))
+    bar_len = int(round(period * beats_per_bar * sr))
+    for b, tdb in enumerate(downbeats):
+        chord = _PROGRESSION[b % len(_PROGRESSION)]
+        t = np.arange(bar_len) / sr
+        pad = sum(np.sin(2 * np.pi * f * 2 * t) for f in chord) * 0.06
+        pad *= np.minimum(1.0, t / 0.02) * np.exp(-t / (period * beats_per_bar))
+        bass = np.sin(2 * np.pi * chord[0] / 2 * t) * np.exp(-t / 0.4) * 0.35
+        _add(out, pad + bass, int(round(tdb * sr)))
 
     peak = float(np.max(np.abs(out))) or 1.0
     signal = (out / peak * 0.9).astype(np.float32)

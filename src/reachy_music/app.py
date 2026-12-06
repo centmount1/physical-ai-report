@@ -208,7 +208,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--wav", help="audio file for --audio file (wav/flac/mp3...)")
     p.add_argument("--no-play", action="store_true", help="analyse the file without playing it on the Mac")
     p.add_argument("--start", type=float, help="start position in the file [s]")
-    p.add_argument("--backend", choices=["beat_this", "librosa", "metronome"], help="beat tracker")
+    p.add_argument("--backend", choices=["beat_this", "metronome"], help="beat tracker")
     p.add_argument("--bpm", type=float, help="tempo for --backend metronome")
     p.add_argument("--robot", choices=["dry", "sim", "real"], help="dry-run, MuJoCo simulation or the real robot")
     p.add_argument("--host", help="robot hostname or IP (real robot only)")

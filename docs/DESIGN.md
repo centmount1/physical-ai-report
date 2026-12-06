@@ -3,7 +3,7 @@
 Physical AI 応用2講座 最終課題 / プロジェクト名: **reachy_music**
 
 - 版: **v0.3**（応用2向け縮小版。合格優先・Mac 1台・ROS 2 なし）
-- 改訂日: 2026-12-06（v0.2 は `docs/archive/DESIGN_v0.2_ros2.md`）
+- 改訂日: 2026-12-06（v0.2 は応用1向けの ROS 2 版。方針転換に伴い削除した）
 - 実装担当: Claude Code（本ドキュメントを唯一の仕様とする）
 - 対象ロボット: Reachy Mini **Wireless**（実機はユーザー保有。Mac から Wi-Fi で接続）
 - 提出締切: **2027-01-07（木）17:00**（提出開始 2026-12-10）。目標提出日 2027-01-06
@@ -109,8 +109,7 @@ physical-ai-report/
 │   └── reachy_mic.yaml          # ロボットのマイクで聴く（入力の遅れ）
 ├── docs/
 │   ├── DESIGN.md                # 本書
-│   ├── REPORT.md                # レポート原稿（提出時に PDF 化）
-│   └── archive/DESIGN_v0.2_ros2.md
+│   └── REPORT.md                # レポート原稿（提出時に PDF 化）
 ├── src/reachy_music/
 │   ├── __main__.py / app.py     # CLI とスレッドの組み立て
 │   ├── config.py                # YAML 読み込み・型付き設定
@@ -120,8 +119,7 @@ physical-ai-report/
 │   ├── ring_buffer.py           # 時刻付きリングバッファ
 │   ├── beat_backends/
 │   │   ├── base.py              # BeatBackend 抽象
-│   │   ├── beat_this_backend.py # 本命（AI）
-│   │   └── librosa_backend.py   # 比較用ベースライン（任意）
+│   │   └── beat_this_backend.py # AI（beat_this）
 │   ├── beat_tracker.py          # 窓推論 → BeatEstimate（テンポ・位相・小節位置・信頼度）、開発用の Metronome
 │   ├── synth.py                 # 合成曲（テスト用の make_track、デモ・評価用の render_song。拍の正解つき）
 │   ├── pll.py                   # PhaseTracker（位相同期）
@@ -132,7 +130,6 @@ physical-ai-report/
 ├── scripts/sim.sh               # シミュレーターをプロジェクト内に閉じ込めて起動
 ├── tests/                       # pytest
 └── tools/
-    ├── make_click_wav.py        # 合成曲・クリック音（BPM・拍子指定）
     ├── make_songs.py            # デモ・評価用の5曲（一定テンポ3曲、テンポが変わる2曲）と拍の正解 CSV
     ├── eval_offline.py          # 曲ファイルで拍推定を時間順に走らせ、正解と比べる（ロボット不要）
     ├── robot_check.py           # 実機の動作確認、各軸の向き、指令→実測の遅れの計測
@@ -188,7 +185,7 @@ audio:
   file: { path: "", play: true, start_s: 0.0 }
   host_mic: { device: null }
 tracker:
-  backend: beat_this        # beat_this | librosa | metronome
+  backend: beat_this        # beat_this | metronome
   window_s: 10.0
   hop_s: 0.5
   edge_margin_s: 0.4        # 窓の末尾付近の拍は信頼度が低いので位相基準に使わない
@@ -234,7 +231,7 @@ log: { dir: logs, state_rate_hz: 10 }
   - **位相基準**: 窓の末尾から `edge_margin_s` より前にある最後の拍を `t_beat_ref` とする。
   - **小節位置**: `t_beat_ref` の直前のダウンビートから数えた拍数で決める。`beats_per_bar` はダウンビート間の拍数の中央値。
   - **信頼度**: 拍間隔のばらつき（変動係数）と、窓内の拍数から 0..1 で算出する。ほぼ無音（`min_rms` 未満）のときは推定しない。
-- バックエンドは `BeatBackend.infer(audio, sr) -> (beats_s, downbeats_s)` に統一する。librosa（拍のみ）と metronome（固定 BPM）も同じ形で差し替えられる。
+- バックエンドは `BeatBackend.infer(audio, sr) -> (beats_s, downbeats_s)` に統一する。開発用の metronome（固定 BPM）も同じ形で差し替えられる。
 
 ### 6.3 位相同期（PhaseTracker / PLL）
 
@@ -322,7 +319,7 @@ BeatEstimate 受信時（confidence ≥ min_confidence のとき）:
 | **M1** | 12/9–12/12 | 動く土台 | robot_bridge（dry-run／sim／実機）、pll、choreography（①②）、metronome。シミュレーター→実機の順に 120BPM に合わせて揺れる。クランプのテストが通る |
 | **M2 ★MVP** | 12/13–12/18 | AI で聴いて踊る（**合格ライン**） | audio_sources（3系統）と beat_tracker（beat_this）。テンポの違う2曲で実機が拍に同期する（BPM 誤差 ±5 以内）。ダウンビートで動きが大きくなる |
 | 保険 | 12/19–12/20 | 提出できる状態にする | 1分程度の仮動画、README、GitHub へ push（提出時に public にする）、レポートの骨子 |
-| M3 | 12/21–12/30 | 加点（任意）と年末の予備日 | エネルギー層、DoA、指令 vs 実測グラフ、librosa との比較、ROS 2 ラッパーから選ぶ |
+| M3 | 12/21–12/30 | 加点（任意）と年末の予備日 | エネルギー層、DoA、指令 vs 実測グラフ、ROS 2 ラッパーから選ぶ |
 | M4 | 1/2–1/5 | 収録・編集・レポート | 動画 1〜3分、レポート PDF、YouTube へアップロード |
 | 提出 | 1/6 | omnicampus＋YouTube | 締切の1日前 |
 

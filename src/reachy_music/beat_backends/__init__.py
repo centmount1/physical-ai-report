@@ -1,4 +1,4 @@
-"""Beat detection backends. Imports are lazy so optional dependencies stay optional."""
+"""Beat detection backends. The import is lazy so torch is loaded only when the backend is built."""
 
 from __future__ import annotations
 
@@ -11,10 +11,6 @@ def make_backend(cfg: TrackerCfg) -> BeatBackend:
         from reachy_music.beat_backends.beat_this_backend import BeatThisBackend
 
         return BeatThisBackend(checkpoint=cfg.checkpoint, device=cfg.device)
-    if cfg.backend == "librosa":
-        from reachy_music.beat_backends.librosa_backend import LibrosaBackend
-
-        return LibrosaBackend()
     raise ValueError(f"unknown beat backend: {cfg.backend}")
 
 
