@@ -1,0 +1,11 @@
+# Mac のマイクで音楽を聴くときの上書き設定。
+#   uv run reachy-music --config config/real.yaml --config config/host_mic.yaml
+# 初回は macOS がマイクの使用許可を求める。
+#
+# 2026-12-06 の計測（tools/mic_check.py --source host_mic --play、相関 0.93）:
+#   Mac のスピーカーで鳴らした音に対して、録音のタイムスタンプは 53 ms 遅い。
+#   内蔵マイクの音量は小さい（rms 0.0016）ので、推論の前に音量をそろえる（tracker.target_rms）。
+
+audio:
+  source: host_mic
+  input_latency_s: 0.05

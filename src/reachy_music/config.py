@@ -56,7 +56,9 @@ class TrackerCfg:
     max_bpm: float = 180.0
     min_beats: int = 4
     min_downbeats: int = 3
-    min_rms: float = 0.002
+    min_rms: float = 0.0003
+    target_rms: float = 0.05  # 推論の前に音量をこの値にそろえる
+    max_gain_db: float = 40.0  # そろえるときの増幅の上限
     device: str = "auto"  # auto | cpu | mps
     checkpoint: str = "final0"
     metronome: MetronomeCfg = field(default_factory=MetronomeCfg)

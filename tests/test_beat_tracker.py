@@ -102,3 +102,47 @@ def test_beat_this_on_synthetic_music(beat_this_backend, bpm, bpb):
     assert abs(est.t_beat_ref - k * period) < 0.05
     assert est.beats_per_bar == bpb
     assert est.bar_pos_ref == k % bpb + 1
+
+
+class _RecordingBackend:
+    """Fake backend that remembers the level of what it was given and returns a 120 BPM grid."""
+
+    def __init__(self) -> None:
+        self.rms_seen: float | None = None
+
+    def infer(self, audio, sr):  # noqa: ANN001
+        self.rms_seen = float(np.sqrt(np.mean(np.square(audio, dtype=np.float64))))
+        return grid(0.5, len(audio) / sr)
+
+    def warmup(self, sr) -> None:  # noqa: ANN001
+        pass
+
+
+def test_quiet_input_is_normalized_before_inference():
+    backend = _RecordingBackend()
+    tracker = BeatTracker(backend, CFG, 16000)
+    rng = np.random.default_rng(0)
+    quiet = (0.0015 * rng.standard_normal(16000 * 10)).astype(np.float32)  # Mac のマイク程度の音量
+    est = tracker.process(quiet, t_end=10.0, now=10.0)
+    assert est is not None
+    assert backend.rms_seen == pytest.approx(CFG.target_rms, rel=0.01)
+
+
+def test_gain_is_capped():
+    backend = _RecordingBackend()
+    tracker = BeatTracker(backend, CFG, 16000)
+    level = 0.0004  # min_rms (0.0003) より大きいが、target_rms まで上げると 125 倍 (> 40 dB) になる
+    tracker.process(np.full(16000 * 10, level, dtype=np.float32), t_end=10.0, now=10.0)
+    assert backend.rms_seen == pytest.approx(level * 10 ** (CFG.max_gain_db / 20), rel=0.01)
+
+
+@pytest.mark.skipif(not _checkpoint_available(), reason="beat_this checkpoint not downloaded")
+def test_beat_this_on_quiet_noisy_music(beat_this_backend):
+    """Music at the level the Mac microphone picked up (rms ~0.0016) with room noise still tracks."""
+    tr = make_track(bpm=110, beats_per_bar=4, seconds=10.0, sample_rate=16000)
+    sig = tr.signal / np.sqrt(np.mean(tr.signal**2)) * 0.0016
+    sig = (sig + 0.0005 * np.random.default_rng(0).standard_normal(len(sig))).astype(np.float32)
+    est = BeatTracker(beat_this_backend, CFG, 16000).process(sig, t_end=10.0, now=10.0)
+    assert est is not None
+    assert est.bpm == pytest.approx(110, abs=2)
+    assert est.confidence > 0.5

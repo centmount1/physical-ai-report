@@ -2,6 +2,7 @@
 
     uv run python tools/robot_check.py --robot real            # 起床 → 正面で静止 → 首振り（遅れ計測）→ 就寝
     uv run python tools/robot_check.py --robot real --poses    # 各軸を1つずつ動かして向き（符号）を確認する
+    uv run python tools/robot_check.py --robot real --poses pitch,antenna --hold 3 --pause 2 --no-sweep
     uv run python tools/robot_check.py --robot sim             # scripts/sim.sh で起動したシミュレーター
 
 首振りは yaw = A·sin(2πft) を 50Hz で送り、デーモンから返ってくる頭の姿勢と相互相関をとって遅れを求める。
@@ -113,23 +114,26 @@ def analyze_joints(rows: np.ndarray) -> dict:
     }
 
 
-def pose_demo(bridge: ReachyBridge) -> None:
-    """Move one axis at a time so a person can check each sign by eye."""
-    steps = [
-        ("pitch +8°", replace(NEUTRAL, pitch_deg=8.0)),
-        ("roll +8°", replace(NEUTRAL, roll_deg=8.0)),
-        ("yaw +20°", replace(NEUTRAL, yaw_deg=20.0)),
-        ("z +8 mm", replace(NEUTRAL, z_mm=8.0)),
-        ("antenna right +30° / left -30°（振付と同じ左右対称）",
-         replace(NEUTRAL, antenna_right_rad=math.radians(30), antenna_left_rad=-math.radians(30))),
-        ("body_yaw +15°", replace(NEUTRAL, body_yaw_rad=math.radians(15))),
-    ]
-    for i, (name, target) in enumerate(steps, 1):
-        print(f"  [{i}/{len(steps)}] {name}", flush=True)
-        bridge.goto(target, 0.8)
-        time.sleep(1.2)
-        bridge.goto(NEUTRAL, 0.8)
-        time.sleep(0.6)
+POSES = {
+    "pitch": ("うなずき pitch +15°", dict(pitch_deg=15.0)),
+    "roll": ("首かしげ roll +10°", dict(roll_deg=10.0)),
+    "yaw": ("首振り yaw +25°", dict(yaw_deg=25.0)),
+    "z": ("頭の上下 z +10 mm", dict(z_mm=10.0)),
+    "antenna": ("アンテナ 右 +40° / 左 -40°（振付と同じ左右対称）",
+                dict(antenna_right_rad=math.radians(40), antenna_left_rad=-math.radians(40))),
+    "body": ("体の回転 body_yaw +20°", dict(body_yaw_rad=math.radians(20))),
+}
+
+
+def pose_demo(bridge: ReachyBridge, names: list[str], hold_s: float, pause_s: float) -> None:
+    """Move one axis at a time (positive direction, then back) so a person can check each sign by eye."""
+    for i, name in enumerate(names, 1):
+        label, kwargs = POSES[name]
+        print(f"  [{i}/{len(names)}] {label}", flush=True)
+        bridge.goto(replace(NEUTRAL, **kwargs), 1.0)
+        time.sleep(hold_s)
+        bridge.goto(NEUTRAL, 1.0)
+        time.sleep(pause_s)
 
 
 def main() -> int:
@@ -140,7 +144,10 @@ def main() -> int:
     ap.add_argument("--freqs", default="1.0,2.0", help="首振りの周波数 [Hz]（カンマ区切り）")
     ap.add_argument("--seconds", type=float, default=6.0, help="1つの周波数あたりの時間 [s]")
     ap.add_argument("--no-sweep", action="store_true", help="首振り（遅れ計測）をしない")
-    ap.add_argument("--poses", action="store_true", help="各軸を1つずつ動かして向きを確認する")
+    ap.add_argument("--poses", nargs="?", const=",".join(POSES), default=None, metavar="AXES",
+                    help=f"各軸を1つずつ動かして向きを確認する（カンマ区切りで選択: {','.join(POSES)}）")
+    ap.add_argument("--hold", type=float, default=1.5, help="--poses で各姿勢を保つ時間 [s]")
+    ap.add_argument("--pause", type=float, default=1.0, help="--poses で次の軸までの間 [s]")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -163,8 +170,13 @@ def main() -> int:
             print(f"正面の実測: z={z:.1f}mm roll={r:.1f}° pitch={p:.1f}° yaw={y:.1f}°", flush=True)
             summary["neutral_meas"] = {"z_mm": z, "roll_deg": r, "pitch_deg": p, "yaw_deg": y}
         if args.poses:
+            names = [n.strip() for n in args.poses.split(",") if n.strip()]
+            unknown = [n for n in names if n not in POSES]
+            if unknown:
+                raise SystemExit(f"unknown axis: {unknown}（{','.join(POSES)} から選ぶ）")
             print("各軸を1つずつ動かします", flush=True)
-            pose_demo(bridge)
+            hold(bridge, NEUTRAL, args.pause)
+            pose_demo(bridge, names, args.hold, args.pause)
         if not args.no_sweep:
             out_dir.mkdir(parents=True, exist_ok=True)
             limiter = SafetyLimiter(cfg.safety)

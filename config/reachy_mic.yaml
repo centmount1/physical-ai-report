@@ -1,0 +1,11 @@
+# ロボットのマイク（WebRTC）で音楽を聴くときの上書き設定。config/real.yaml と一緒に使う。
+#   afplay media/<曲>.wav &   # 曲は Mac など別の機器で鳴らす
+#   uv run reachy-music --config config/real.yaml --config config/reachy_mic.yaml
+#
+# 2026-12-06 の計測（tools/mic_check.py --source reachy --probe、2回）:
+#   録音のタイムスタンプ（Mac が受け取った時刻）は、実際の音より 258 ms 遅い（推定の偏り約 6 ms を含む）。
+#   音楽（110 BPM の合成曲）で測っても 238 ms。WebRTC の受信バッファの分と考えられる。
+
+audio:
+  source: reachy
+  input_latency_s: 0.25

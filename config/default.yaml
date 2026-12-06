@@ -27,7 +27,9 @@ tracker:
   max_bpm: 180.0
   min_beats: 4              # 窓内の拍がこれ未満なら推定しない
   min_downbeats: 3          # 拍子・小節位置の推定に必要なダウンビート数（小節2つ分）
-  min_rms: 0.002            # 窓の音量がこれ未満なら推定しない（無音）
+  min_rms: 0.0003           # 窓の音量がこれ未満なら推定しない（ほぼ無音）。雑音は信頼度で除く
+  target_rms: 0.05          # 推論の前に音量をこの値にそろえる（Mac のマイクは音が小さい）
+  max_gain_db: 40.0         # そろえるときの増幅の上限 [dB]
   device: auto              # auto | cpu | mps
   checkpoint: final0        # beat_this のモデル
   metronome:

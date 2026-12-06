@@ -123,8 +123,10 @@ class BeatTracker:
         self._warned_silence = False
         if rms < self.cfg.min_rms:
             return None
+        # 音量をそろえる（マイクの感度や距離による差を吸収する。雑音を増幅した場合は信頼度が下がる）
+        gain = min(self.cfg.target_rms / rms, 10.0 ** (self.cfg.max_gain_db / 20.0))
         t0 = time.perf_counter()
-        beats, downbeats = self.backend.infer(audio, self.sample_rate)
+        beats, downbeats = self.backend.infer((audio * gain).astype(np.float32), self.sample_rate)
         infer_ms = (time.perf_counter() - t0) * 1000.0
         return estimate_grid(beats, downbeats, window_len, t_end, self.cfg, rms=rms, now=now, infer_ms=infer_ms)
 
