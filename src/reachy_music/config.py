@@ -35,7 +35,7 @@ class AudioCfg:
     ring_seconds: float = 12.0
     input_latency_s: float = 0.0
     silence_rms: float = 1.0e-6
-    fill_gaps: bool = True  # ロボットのマイク: 途中で失われた音声を、時刻を見て無音で埋める
+    fill_gaps: bool = False  # ロボットのマイク: 途中で失われた音声を、時刻を見て無音で埋める（受信バッファが小さいとき用）
     file: AudioFileCfg = field(default_factory=AudioFileCfg)
     host_mic: HostMicCfg = field(default_factory=HostMicCfg)
 

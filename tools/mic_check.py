@@ -166,7 +166,8 @@ def main() -> int:
     ap.add_argument("--list", action="store_true", help="Mac の入力デバイスを表示して終わる")
     ap.add_argument("--jitter-ms", type=int,
                     help="ロボットのマイクの受信バッファ [ms]（robot.webrtc_latency_ms を上書き。SDK の既定は 10）")
-    ap.add_argument("--no-fill", action="store_true", help="失われた音声を無音で埋めない（比較用）")
+    ap.add_argument("--fill", action=argparse.BooleanOptionalAction, default=None,
+                    help="失われた音声を無音で埋める / 埋めない（audio.fill_gaps を上書き。比較用）")
     ap.add_argument("--analyze", type=Path, help="保存した録音（.npz）の遅れを調べて終わる")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -188,8 +189,8 @@ def main() -> int:
     cfg.audio.input_latency_s = 0.0  # 生のずれを測る
     if args.jitter_ms is not None:
         cfg.robot.webrtc_latency_ms = args.jitter_ms
-    if args.no_fill:
-        cfg.audio.fill_gaps = False
+    if args.fill is not None:
+        cfg.audio.fill_gaps = args.fill
     if args.device is not None:
         cfg.audio.host_mic.device = int(args.device) if args.device.isdigit() else args.device
     sr = cfg.audio.sample_rate
@@ -207,6 +208,8 @@ def main() -> int:
 
     mic_ring, ref_ring = RingBuffer(ring_s, sr), RingBuffer(ring_s, sr)
     mic = make_audio_source(cfg.audio, bridge)
+    if hasattr(mic, "trace"):
+        mic.trace = True
     player = None
     try:
         mic.start(mic_ring)
@@ -236,9 +239,9 @@ def main() -> int:
     if args.source == "reachy":
         latency = cfg.robot.webrtc_latency_ms
         print(f"受信バッファ {latency if latency is not None else 'SDK の既定'} ms、"
-              f"抜けの補完 {'あり' if gaps is not None else 'なし'}")
+              f"抜けの補完 {'あり' if cfg.audio.fill_gaps else 'なし（数えるだけ）'}")
         if gaps is not None:
-            print(f"  受信の記録: {gaps.stats.summary()}")
+            print(f"  受信の記録: {gaps.summary()}")
     if t_end is None or len(audio) == 0:
         print("結果: 音声が1サンプルも届きませんでした")
         return 1
@@ -261,7 +264,12 @@ def main() -> int:
         print(f"保存: {out.relative_to(ROOT)}")
         if args.play:
             ref, ref_t_end = ref_ring.latest(args.seconds)
-            extra = {"gap_stats": np.array(gaps.stats.as_dict(), dtype=object)} if gaps is not None else {}
+            extra = {}
+            if gaps is not None:
+                extra["gap_stats"] = np.array({**gaps.stats.as_dict(), "fill": gaps.fill,
+                                               "jitter_ms": cfg.robot.webrtc_latency_ms}, dtype=object)
+                if gaps.trace:
+                    extra["pts_trace"] = np.array(gaps.trace)  # (PTS, 予想とのずれ, サンプル数)
             np.savez_compressed(out.with_suffix(".npz"), mic=audio, mic_t_end=t_end, ref=ref, ref_t_end=ref_t_end, sr=sr,
                                 **extra)
 

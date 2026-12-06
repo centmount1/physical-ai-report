@@ -2,14 +2,13 @@
 #   afplay media/<曲>.wav &   # 曲は Mac など別の機器で鳴らす
 #   uv run reachy-music --config config/real.yaml --config config/reachy_mic.yaml
 #
-# 2026-12-06 の計測（tools/mic_check.py --source reachy --probe、2回）:
-#   録音のタイムスタンプ（Mac が受け取った時刻）は、実際の音より 258 ms 遅い（推定の偏り約 6 ms を含む）。
-#   音楽（110 BPM の合成曲）で測っても 238 ms。WebRTC の受信バッファの分と考えられる。
-#   2 秒ごとに測ると、遅れが 20 ms 単位で階段状に減っていた（--analyze）。パケットが捨てられて音声の時間が
-#   縮んでいたためで、欠けを除いた本当の遅れは約 237 ms。
-# その後、受信バッファを 10 → 80 ms に広げ（robot.webrtc_latency_ms）、欠けた分を無音で埋めるようにした
-# （audio.fill_gaps）。遅れが変わるので、tools/mic_check.py --source reachy --probe で測り直して下の値を直す。
+# 2026-12-06 の計測（tools/mic_check.py --source reachy --probe --seconds 20、ロボットは静止）:
+#   受信バッファ 10 ms（SDK の既定）: 2 秒ごとの遅れが 355 → 209 ms と階段状に減った。
+#     パケットが捨てられ、届いた分だけがつながって音声の時間が縮むため（約 0.9%）。
+#   受信バッファ 80 ms（robot.webrtc_latency_ms、既定）: 遅れは 286〜293 ms でほぼ一定、欠けはほぼ 0。
+#   欠けを時刻（PTS）で無音で埋める処理（audio.fill_gaps）は、10 ms では階段を消せたが、80 ms では
+#   PTS の揺れのためにかえって 10〜50 ms ずれたので、使わない（既定 false）。
 
 audio:
   source: reachy
-  input_latency_s: 0.25
+  input_latency_s: 0.29     # 受信バッファ 80 ms での実測（288〜297 ms、3回）

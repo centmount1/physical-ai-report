@@ -180,8 +180,9 @@ class HostMicSource(AudioSource):
 class ReachyMicSource(AudioSource):
     """The robot's microphone array, read through the RobotBridge (WebRTC for the Wireless robot).
 
-    Wi-Fi で失われたパケットの分は、バッファの時刻（PTS）を見て無音で埋める（audio.fill_gaps）。
-    埋めないと音声の時間が縮み、BPM が高めに出て拍の位置もずれていく（reachy_music.audio_timing）。
+    Wi-Fi で失われたパケットの分は、バッファの時刻（PTS）を見て無音で埋められる（audio.fill_gaps）。
+    埋めないと音声の時間が縮み、BPM が高めに出て拍の位置もずれていく。ただし受信バッファを 80 ms に
+    広げればほとんど欠けず、PTS の揺れのため埋めるとかえってずれるので、既定では埋めない（reachy_music.audio_timing）。
     """
 
     STATS_EVERY_S = 10.0
@@ -191,12 +192,13 @@ class ReachyMicSource(AudioSource):
         self.cfg = cfg
         self.bridge = bridge
         self.gaps: GapFiller | None = None
+        self.trace = False  # True: バッファごとの時刻を記録する（tools/mic_check.py の診断用）
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
     def start(self, ring: RingBuffer) -> None:
         in_rate = self.bridge.start_audio()
-        self.gaps = GapFiller(in_rate) if self.cfg.fill_gaps else None
+        self.gaps = GapFiller(in_rate, fill=self.cfg.fill_gaps, trace=self.trace)
         log.info("recording from the robot microphone at %d Hz (fill gaps: %s)", in_rate, self.cfg.fill_gaps)
         self._thread = threading.Thread(target=self._loop, args=(ring, in_rate), daemon=True, name="reachy-mic")
         self._thread.start()
@@ -228,7 +230,7 @@ class ReachyMicSource(AudioSource):
                     next_stats = t_arrival + self.STATS_EVERY_S
                     if self.gaps.stats.gaps != last_gaps:
                         last_gaps = self.gaps.stats.gaps
-                        log.info("robot microphone: %s", self.gaps.stats.summary())
+                        log.info("robot microphone: %s", self.gaps.summary())
             mono = data.mean(axis=1) if data.ndim == 2 else data
             if resampler is not None:
                 mono = resampler.resample_chunk(mono)
@@ -241,7 +243,7 @@ class ReachyMicSource(AudioSource):
             self._thread.join(timeout=1.0)
         self.bridge.stop_audio()
         if self.gaps is not None:
-            log.info("robot microphone: %s", self.gaps.stats.summary())
+            log.info("robot microphone: %s", self.gaps.summary())
 
 
 def make_audio_source(cfg: AudioCfg, bridge: RobotBridge | None = None) -> AudioSource:
