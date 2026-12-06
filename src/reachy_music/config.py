@@ -97,6 +97,16 @@ class ChoreoCfg:
     idle_period_s: float = 4.0
     use_energy: bool = False
     energy_min_scale: float = 0.5
+    style_mode: str = "random"  # random（曲が変わるたびに技を選び直す）| fixed（下の3つで固定）
+    head_move: str = "sway"  # 首の技（moves.HEAD_MOVES）。random では最初の曲を選ぶまでの値
+    antenna_move: str = "mirror"  # アンテナの技（moves.ANTENNA_MOVES）
+    body_move: str = "bar"  # 体の技（moves.BODY_MOVES）
+    seed: int | None = None  # 乱数の種（null = 毎回ちがう組み合わせ）
+    switch_tempo_change: float = 0.12  # テンポがこの割合以上変わったら「曲が変わった」とみなす
+    switch_hold_s: float = 1.0  # テンポ（拍子）がこの時間落ち着いていたら判定する [s]
+    switch_settle: float = 0.04  # 「落ち着いている」とみなすテンポのばらつき（最大/最小 - 1）
+    switch_min_conf: float = 0.5  # 切り替えの判定に使う最低の信頼度
+    blend_beats: float = 1.0  # 前の技から新しい技へ混ぜる長さ [拍]
 
 
 @dataclass

@@ -19,7 +19,7 @@ import yaml
 from reachy_music.audio_sources import AudioSource, make_audio_source
 from reachy_music.beat_backends import make_backend
 from reachy_music.beat_tracker import BeatTracker, Metronome
-from reachy_music.choreography import SafetyLimiter, choreograph
+from reachy_music.choreography import Choreographer, SafetyLimiter
 from reachy_music.config import Config, load_config, set_dotted
 from reachy_music.local_cache import project_root
 from reachy_music.pll import PhaseTracker, lookahead
@@ -131,6 +131,8 @@ def run(cfg: Config, duration: float | None = None) -> int:
 def _control_loop(cfg: Config, bridge, source: AudioSource | None, mailbox: LatestEstimate,
                   recorder: Recorder | None, duration: float | None) -> None:
     pll = PhaseTracker(cfg.sync)
+    choreo = Choreographer(cfg.choreo)
+    announced = 0
     limiter = SafetyLimiter(cfg.safety)
     limiter.reset(NEUTRAL)
     dt = 1.0 / cfg.sync.rate_hz
@@ -151,8 +153,11 @@ def _control_loop(cfg: Config, bridge, source: AudioSource | None, mailbox: Late
             pll.update(est, now)
             last_seq = seq
         state = pll.step(now)
-        target = choreograph(lookahead(state, cfg.sync.lead_s), now - t_start, cfg.choreo)
+        target = choreo.step(lookahead(state, cfg.sync.lead_s), now - t_start)
         target = limiter.apply(target, dt)
+        if choreo.changes != announced:
+            announced = choreo.changes
+            log.info("dance style %d: %s（%s）", announced, choreo.style, choreo.style.describe())
 
         try:
             bridge.send(target)
@@ -172,7 +177,7 @@ def _control_loop(cfg: Config, bridge, source: AudioSource | None, mailbox: Late
                     meas = bridge.read_head_pose()
                 except Exception:
                     log.debug("head pose read failed", exc_info=True)
-            recorder.motion(now, state, target, pll.last_phase_error, meas)
+            recorder.motion(now, state, target, pll.last_phase_error, meas, str(choreo.style))
 
         if now >= next_status:
             next_status += cfg.log.status_interval_s

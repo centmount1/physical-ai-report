@@ -38,6 +38,7 @@ MOTION_FIELDS = [
     "meas_roll_deg",
     "meas_pitch_deg",
     "meas_yaw_deg",
+    "style",
 ]
 ESTIMATE_FIELDS = ["t", "bpm", "t_beat_ref", "bar_pos_ref", "beats_per_bar", "confidence", "energy", "infer_ms"]
 
@@ -78,7 +79,8 @@ class Recorder:
     def _rel(self, t: float) -> float:
         return t - (self._t0 or 0.0)
 
-    def motion(self, now: float, state: SyncState, target: MotionTarget, phase_error: float, meas: np.ndarray | None) -> None:
+    def motion(self, now: float, state: SyncState, target: MotionTarget, phase_error: float, meas: np.ndarray | None,
+               style: str = "") -> None:
         mz = mr = mp = my = ""
         if meas is not None:
             mz, mr, mp, my = (f"{v:.3f}" for v in pose_to_zrpy(meas))
@@ -103,6 +105,7 @@ class Recorder:
                 mr,
                 mp,
                 my,
+                style,
             ]
         )
 

@@ -66,6 +66,17 @@ choreo:
   idle_period_s: 4.0        # 待機時の「呼吸」の周期 [s]
   use_energy: false         # ③ 音量で振幅を変える（任意）
   energy_min_scale: 0.5     # ③ 音量が最小のときの振幅倍率
+  # 技の組み合わせ（src/reachy_music/moves.py）
+  style_mode: random        # random（曲が変わるたびに技を選び直す）| fixed（下の3つで固定）
+  head_move: sway           # 首: sway | nod | tilt | circle | bounce | look
+  antenna_move: mirror      # アンテナ: mirror | lean | flap | wave | ping | tick
+  body_move: bar            # 体: bar | half | twist | still
+  seed: null                # 乱数の種（null = 毎回ちがう組み合わせ。動画の撮り直しで同じにしたいときは数字）
+  switch_tempo_change: 0.12 # テンポがこの割合以上変わったら「曲が変わった」とみなす
+  switch_hold_s: 1.0        # テンポ（拍子）がこの時間 [s] 落ち着いていたら判定し、次の小節の頭で切り替える
+  switch_settle: 0.04       # 「落ち着いている」とみなすテンポのばらつき（最大/最小 - 1）。動いている途中では切り替えない
+  switch_min_conf: 0.5      # 切り替えの判定に使う最低の信頼度
+  blend_beats: 1.0          # 前の技から新しい技へ混ぜる長さ [拍]
 
 safety:
   max_x_mm: 10.0

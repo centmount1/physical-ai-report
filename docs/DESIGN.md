@@ -125,7 +125,8 @@ physical-ai-report/
 │   ├── beat_tracker.py          # 窓推論 → BeatEstimate（テンポ・位相・小節位置・信頼度）、開発用の Metronome
 │   ├── synth.py                 # 合成曲（テスト用の make_track、デモ・評価用の render_song。拍の正解つき）
 │   ├── pll.py                   # PhaseTracker（位相同期）
-│   ├── choreography.py          # 動作生成（レイヤ合成）と SafetyLimiter
+│   ├── choreography.py          # 動作生成（レイヤ合成）、曲ごとの技の選び直し（Choreographer）、SafetyLimiter
+│   ├── moves.py                 # 首・アンテナ・体の「技」（拍の位相 → 角度の純粋関数）
 │   ├── robot_bridge.py          # DryRunBridge / ReachyBridge（SDK の唯一の出口）
 │   └── recorder.py              # CSV ログ
 ├── scripts/sim.sh               # シミュレーターをプロジェクト内に閉じ込めて起動
@@ -257,15 +258,27 @@ BeatEstimate 受信時（confidence ≥ min_confidence のとき）:
 
 ### 6.4 動作生成（Choreography、工夫ポイント）
 
-純粋関数 `choreograph(sync, params) -> MotionTarget` で、次のレイヤを合成する。
+純粋関数 `choreograph(sync, t, cfg, style) -> MotionTarget` で、次のレイヤを合成する。
 
 | レイヤ | 入力 | 動き |
 |---|---|---|
-| **① 周期** | `phase`, `beat_index`, `bar_pos` | 2拍で1往復する左右スウェイ（頭 yaw / roll）。拍ごとのうなずき（頭 z と pitch。拍の瞬間に最も低くなる）。小節で1往復する体の回転 |
+| **① 周期（技）** | `phase`, `beat_index`, `bar_pos` | 首・アンテナ・体の「技」（`moves.py`）を1つずつ組み合わせる（下表）。既定は 2拍で1往復する左右スウェイ＋拍ごとのうなずき＋小節で1往復する体の回転 |
 | **② アクセント** | `since_beat_s`, `is_downbeat` | 拍ごとに減衰インパルス（`exp(−t/τ)`）でアンテナを跳ね上げ、うなずきを強める。**ダウンビートでは振幅を `downbeat_gain` 倍（既定 2）にする** |
 | ③ エネルギー（任意） | `energy` | 全体の振幅を音量でスケールする |
 
 - 全体の振幅に `smoothstep(confidence)` を掛ける。音楽が無い・信頼度が低いときは、小さな「呼吸」の動きだけにする。
+
+**技の組み合わせ（曲ごとにランダム）**: `Choreographer` が、曲が変わるたびに各部位の技を選び直す（`choreo.style_mode: random`）。首6 × アンテナ6 × 体4 = 144 通り。
+
+| 部位 | 技 |
+|---|---|
+| 首 | sway（2拍で左右に振る）/ nod（拍ごとに大きくうなずく）/ tilt（左右にかしげる）/ circle（1小節で頭を回す）/ bounce（8分音符で小刻みに上下、115 BPM まで）/ look（1小節かけて見渡す） |
+| アンテナ | mirror（左右対称にパタパタ）/ lean（2本そろって傾ける）/ flap（8分音符で羽ばたく、125 BPM まで）/ wave（左右をずらして波）/ ping（止めて拍で跳ねる）/ tick（右・左と交互に跳ねる） |
+| 体 | bar（1小節で回す）/ half（2小節で大きく回す）/ twist（2拍で小さくひねる）/ still（止める） |
+
+- 曲の変わり目の判定: 直近 1 秒のテンポが落ち着いていて（ばらつき 4% 以内）、前に技を選んだときから 12% 以上変わったとき、または拍子の系統（2・4拍子系 ↔ 3拍子）が変わったとき。2拍子と4拍子は beat_this が取り違えやすいので同じ系統とみなす。テンポが動いている途中では切り替えない。
+- 切り替えは次の小節の頭で、1拍かけて前の技から混ぜる（動きが飛ばない）。速い曲では細かすぎる技（bounce、flap）を選ばない。前の技と同じ技は選ばない。
+- どの組み合わせでも安全上限の内側に収まることをテストで確かめる（上限に最も近いのはアンテナの 66° / 70°）。`choreo.seed` を決めると毎回同じ組み合わせになる（動画の撮り直し用）。
 - `SafetyLimiter`（状態あり）が、各軸の上限と 1 周期あたりの変化量（速度上限）でクランプする。
 
 ### 6.5 制御ループと安全
