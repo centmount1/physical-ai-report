@@ -80,6 +80,7 @@ robot:
   host: reachy-mini.local   # 実機のホスト名（IP は config/local.yaml か --host で渡す）
   wake_on_start: true
   sleep_on_exit: true
+  disable_motors_on_exit: true  # 就寝後にモーターを無効（脱力）に戻す（起動直後と同じ状態）
   max_consecutive_errors: 3 # SDK の例外がこの回数続いたら停止する
   transition_s: 1.0         # 開始・終了時の姿勢遷移の時間 [s]
 

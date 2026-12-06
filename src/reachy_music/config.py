@@ -115,6 +115,7 @@ class RobotCfg:
     host: str = "reachy-mini.local"
     wake_on_start: bool = True
     sleep_on_exit: bool = True
+    disable_motors_on_exit: bool = True  # 就寝後にモーターを無効（脱力）に戻す
     max_consecutive_errors: int = 3
     transition_s: float = 1.0
 

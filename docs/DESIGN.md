@@ -102,7 +102,9 @@ Metronome（開発用: 固定 BPM の BeatEstimate を出す。beat_this の代�
 physical-ai-report/
 ├── README.md                    # 概要・セットアップ・実行手順（第三者が 30 分で再現できること）
 ├── pyproject.toml / uv.lock     # 依存の固定（uv）
-├── config/default.yaml          # 全パラメータ
+├── config/
+│   ├── default.yaml             # 全パラメータ（既定値）
+│   └── real.yaml                # 実機用の上書き（lead_s など）
 ├── docs/
 │   ├── DESIGN.md                # 本書
 │   ├── REPORT.md                # レポート原稿（提出時に PDF 化）
@@ -112,21 +114,23 @@ physical-ai-report/
 │   ├── config.py                # YAML 読み込み・型付き設定
 │   ├── local_cache.py           # torch / HF などのキャッシュをプロジェクト内に向ける
 │   ├── types.py                 # BeatEstimate, MotionTarget などのデータ型
-│   ├── audio_sources.py         # WavFileSource / HostMicSource / ReachyMicSource
+│   ├── audio_sources.py         # FileSource / HostMicSource / ReachyMicSource
 │   ├── ring_buffer.py           # 時刻付きリングバッファ
 │   ├── beat_backends/
 │   │   ├── base.py              # BeatBackend 抽象
 │   │   ├── beat_this_backend.py # 本命（AI）
 │   │   └── librosa_backend.py   # 比較用ベースライン（任意）
-│   ├── beat_tracker.py          # 窓推論 → BeatEstimate（テンポ・位相・小節位置・信頼度）
-│   ├── metronome.py             # 開発用の固定 BPM
+│   ├── beat_tracker.py          # 窓推論 → BeatEstimate（テンポ・位相・小節位置・信頼度）、開発用の Metronome
+│   ├── synth.py                 # テスト用の合成曲（ドラム＋和音、拍の正解つき）
 │   ├── pll.py                   # PhaseTracker（位相同期）
 │   ├── choreography.py          # 動作生成（レイヤ合成）と SafetyLimiter
 │   ├── robot_bridge.py          # DryRunBridge / ReachyBridge（SDK の唯一の出口）
 │   └── recorder.py              # CSV ログ
+├── scripts/sim.sh               # シミュレーターをプロジェクト内に閉じ込めて起動
 ├── tests/                       # pytest
 └── tools/
-    ├── make_click_wav.py        # 合成クリック音（BPM・拍子指定）
+    ├── make_click_wav.py        # 合成曲・クリック音（BPM・拍子指定）
+    ├── robot_check.py           # 実機の動作確認、各軸の向き、指令→実測の遅れの計測
     ├── mic_check.py             # 音源ごとの入力レベル確認
     └── plot_logs.py             # CSV → レポート用グラフ
 ```
@@ -193,7 +197,7 @@ sync:
   kp_phase: 0.3
   alpha_period: 0.3
   max_phase_step: 0.08
-  lead_s: 0.10
+  lead_s: 0.15              # 既定（シミュレーター向け）。実機は config/real.yaml で 0.16
   min_confidence: 0.3
   hold_s: 3.0               # 推定が途絶えても自由走行を続ける時間
 choreo: { ... 振幅・減衰・符号 ... }
@@ -285,6 +289,10 @@ BeatEstimate 受信時（confidence ≥ min_confidence のとき）:
 - 状態: `get_current_head_pose()`（4x4）、`get_current_joint_positions()`
 - 音声: `media.start_recording()`、`media.get_audio_sample()`、`media.get_input_audio_samplerate()`、`media.get_DoA()`（0 = 左、π/2 = 正面、π = 右）
 - 注意: ロボットでアプリを実行している間は Python スクリプトを動かせない。
+- 実機で確認したこと（2026-12-06、Wireless 機）:
+  - ロボット側のデーモンと Mac 側の SDK のバージョンをそろえる（SDK は不一致を警告する）。届いた時点のデーモンは 1.9.0 だったので、公式の更新（`POST /update/start`）で 1.15.1 にした。
+  - 実機は起動直後にモーターが無効（脱力）。`wake_up()` だけでは動かないので、`enable_motors()` → `wake_up()` の順に呼ぶ。終了時は `goto_sleep()` のあと `disable_motors()` で元の状態に戻す（`robot.disable_motors_on_exit`）。
+  - モーターは P 制御のみ（`hardware_config.yaml` の pid = 300, 0, 0）で柔らかい。速い動きは目標に届かず、振幅は指令の 0.55〜0.8 倍、遅れは pitch / z で約 160ms、yaw で約 190ms（`tools/robot_check.py` とダンス中のログで計測）。
 
 ---
 
@@ -347,8 +355,8 @@ BeatEstimate 受信時（confidence ≥ min_confidence のとき）:
 | # | 事項 | 確認方法 |
 |---|---|---|
 | 1 | ロボットのマイク音声が Mac から取れるか（WebRTC） | M0 で `tools/mic_check.py --source reachy` |
-| 2 | beat_this の推論時間（CPU / MPS、10 秒窓） | M0 で計測 |
-| 3 | 指令から動作までの遅れ（`lead_s`） | M1〜M2 で、動画またはメトロノームとの比較で実測 |
+| 2 | ~~beat_this の推論時間~~ | **済**: 10 秒窓で CPU 約 74ms、MPS 約 42ms |
+| 3 | ~~指令から動作までの遅れ（`lead_s`）~~ | **済**: 実機 pitch / z で約 160ms → `config/real.yaml` で `lead_s: 0.16`。シミュレーターは約 130ms |
 | 4 | `create_head_pose` の引数と pitch の符号 | M1 でシミュレーターで確認 |
 | 5 | 使用楽曲 | ロイヤリティフリー音源を確定する |
 

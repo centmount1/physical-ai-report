@@ -22,6 +22,7 @@ class RobotBridge(Protocol):
     def connect(self) -> None: ...
     def start(self) -> None: ...
     def send(self, target: MotionTarget) -> None: ...
+    def goto(self, target: MotionTarget, duration: float) -> None: ...
     def read_head_pose(self) -> np.ndarray | None: ...
     def stop(self) -> None: ...
     def close(self) -> None: ...
@@ -50,6 +51,9 @@ class DryRunBridge:
         self.last = target
         if self._log_every and self.sent % self._log_every == 0:
             log.debug("dry-run target: %s", target)
+
+    def goto(self, target: MotionTarget, duration: float) -> None:
+        self.last = target
 
     def read_head_pose(self) -> np.ndarray | None:
         return None
@@ -100,7 +104,7 @@ class ReachyBridge:
             x=t.x_mm, y=t.y_mm, z=t.z_mm, roll=t.roll_deg, pitch=t.pitch_deg, yaw=t.yaw_deg, mm=True, degrees=True
         )
 
-    def _goto(self, t: MotionTarget, duration: float) -> None:
+    def goto(self, t: MotionTarget, duration: float) -> None:
         self._mini.goto_target(
             head=self._pose(t),
             antennas=[t.antenna_right_rad, t.antenna_left_rad],
@@ -109,9 +113,11 @@ class ReachyBridge:
         )
 
     def start(self) -> None:
+        # 実機は起動直後モーターが無効（脱力）なので、先に有効にする
+        self._mini.enable_motors()
         if self.cfg.wake_on_start:
             self._mini.wake_up()
-        self._goto(NEUTRAL, self.cfg.transition_s)
+        self.goto(NEUTRAL, self.cfg.transition_s)
 
     def send(self, target: MotionTarget) -> None:
         self._mini.set_target(
@@ -123,13 +129,20 @@ class ReachyBridge:
     def read_head_pose(self) -> np.ndarray | None:
         return np.asarray(self._mini.get_current_head_pose())
 
+    def read_joints(self) -> np.ndarray:
+        """Measured head joints [body_yaw, stewart_1..6] in rad (diagnostics; bypasses the daemon's FK)."""
+        head, _antennas = self._mini.get_current_joint_positions()
+        return np.asarray(head, dtype=np.float64)
+
     def stop(self) -> None:
         if self._mini is None:
             return
         try:
-            self._goto(NEUTRAL, self.cfg.transition_s)
+            self.goto(NEUTRAL, self.cfg.transition_s)
             if self.cfg.sleep_on_exit:
                 self._mini.goto_sleep()
+                if self.cfg.disable_motors_on_exit:
+                    self._mini.disable_motors()
         except Exception:
             log.exception("failed to move the robot to its rest pose")
 

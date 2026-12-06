@@ -1,0 +1,17 @@
+# 実機（Reachy Mini Wireless）用の上書き設定。
+#   uv run reachy-music --config config/real.yaml --audio file --wav media/<曲>.wav
+# ホスト名や IP はここに書かない（config/local.yaml か --host で渡す）。
+#
+# 2026-12-06 の計測（tools/robot_check.py、yaw ±10° の正弦波、デーモン 1.15.1）:
+#   指令 → 実測の遅れ  1Hz: 214 ms / 2Hz: 180 ms（Wi-Fi の往復を含む）
+#   振幅比            1Hz: 0.56 / 2Hz: 0.55（モーターは P 制御のみで柔らかい）
+#   シミュレーターは   1Hz: 170 ms, 0.66 / 2Hz: 130 ms, 0.51
+# ダンス中（120 / 110 BPM）の指令 → 実測（logs の motion.csv）:
+#   pitch: 158〜164 ms、振幅比 0.8 / z: 156 ms、0.7 / yaw: 188〜198 ms（体の回転を含む）
+#   ping の往復は 6〜15 ms なので、復路の分（数 ms）を引くと動作の遅れは約 150〜160 ms
+
+robot:
+  mode: real
+
+sync:
+  lead_s: 0.16              # 拍の打点に見えるうなずき・上下（pitch / z）の遅れに合わせる
