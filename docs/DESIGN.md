@@ -274,6 +274,7 @@ BeatEstimate 受信時（confidence ≥ min_confidence のとき）:
 - Python は uv で導入済みの 3.12 を使う（`python-downloads = "never"`）。
 - `.venv` と uv キャッシュ（`[tool.uv] cache-dir = ".uv-cache"`）はプロジェクト内に置く。
 - torch のモデル重み（`TORCH_HOME`）、Hugging Face（`HF_HOME`）、matplotlib の設定は、`local_cache.py` が起動時にプロジェクト内の `.cache/` へ向ける。
+- シミュレーターは `scripts/sim.sh` で起動する。デーモンの `HOME` をプロジェクト内の `.cache/home` に向けて、設定ファイルを Mac のホーム（`~/Library/Application Support/reachy_mini`）に書かせない。SDK デーモンの匿名テレメトリも `DO_NOT_TRACK=1` / `REACHY_MINI_TELEMETRY=0` で止める。
 - brew などでシステムにインストールはしない。片付けはプロジェクトフォルダを消すだけでよい。
 - Docker は、テストの再現（Linux）と採点者向けの手順確認に使う（任意）。
 
