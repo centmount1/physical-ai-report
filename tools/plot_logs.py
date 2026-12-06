@@ -6,6 +6,8 @@
 1. テンポの追従: 正解の BPM、合成曲での推定（tools/eval_offline.py の結果）、実機で踊りながらの推定、技の切り替え
 2. 拍との同期: 拍の時計（PLL）に対して、頭の上下（z）とうなずき（pitch）が拍からどれだけずれているか。
    指令は遅れを見込んで先に出し（先読み）、実測の頭が拍ちょうどに来ているかを、拍の周期の成分の位相で測る。
+   マイクで聴いた回（reachy-music --play）は、曲が鳴り始めた時刻（playback.json）がわかるので、
+   --truth を渡すと「本当の拍」に対するずれも測る（入力の遅れの補正が合っているかがわかる）。
 """
 
 from __future__ import annotations
@@ -38,6 +40,15 @@ def read_csv(path: Path) -> tuple[dict[str, np.ndarray], list[dict[str, str]]]:
     return cols, rows
 
 
+def playback_offset(run: Path) -> float:
+    """Log time minus song-file time, for runs that played the song while listening with a mic (--play)."""
+    path = run / "playback.json"
+    if not path.exists():
+        return 0.0  # 曲ファイルを解析した回は、曲の先頭がほぼログの 0 秒
+    pb = json.loads(path.read_text())
+    return float(pb["t_start_s"]) - float(pb.get("file_start_s", 0.0))
+
+
 def style_switches(run: Path) -> list[tuple[float, str]]:
     _, rows = read_csv(run / "motion.csv")
     out, prev = [], ""
@@ -66,9 +77,10 @@ def fig_tempo(truth: Path, offline: Path | None, run: Path | None, out: Path) ->
         summary["offline_within_5bpm"] = float(np.mean(np.abs(ev["est_bpm"][ok] - ev["true_bpm"][ok]) <= 5))
     if run is not None:
         es, _ = read_csv(run / "estimates.csv")
-        ax.plot(es["t"], es["bpm"], color=fs.CATEGORICAL[1], label="推定（実機で踊りながら）")
+        off = playback_offset(run)
+        ax.plot(es["t"] - off, es["bpm"], color=fs.CATEGORICAL[1], label="推定（実機で踊りながら）")
         es_t0 = float(es["t"][0])
-        sw = [(t, s) for t, s in style_switches(run) if t >= es_t0]  # 最初の推定より前は既定の技（未選択）
+        sw = [(t - off, s) for t, s in style_switches(run) if t >= es_t0]  # 最初の推定より前は既定の技（未選択）
         summary["style_switches"] = [{"t": t, "style": s} for t, s in sw]
         for i, (t, s) in enumerate(sw):
             ax.scatter([t], [163], marker="v", s=36, color=fs.INK2, zorder=3,
@@ -103,27 +115,41 @@ def segments(d: dict[str, np.ndarray], min_s: float = 6.0) -> list[tuple[int, in
     return out
 
 
-def beat_timing(d: dict[str, np.ndarray], a: int, b: int, col: str, peak_down: bool) -> tuple[float, float]:
-    """列 col の、拍の周期の成分の山（peak_down なら谷）が拍からどれだけずれているか [ms]（負 = 拍より前）と振幅。"""
-    beats = d["beat_index"][a:b] + d["phase"][a:b]
-    v = d[col][a:b]
-    ok = np.isfinite(v)
+def lock_to_beats(beats: np.ndarray, v: np.ndarray, period: float, peak_down: bool) -> tuple[float, float]:
+    """v の、拍の周期の成分の山（peak_down なら谷）が拍からどれだけずれているか [ms]（負 = 拍より前）と振幅。
+
+    beats は各サンプルの時刻での「拍の番号 + 拍の中の位置」（整数のところが拍）。"""
+    ok = np.isfinite(v) & np.isfinite(beats)
     x = v[ok] - v[ok].mean()
     if peak_down:
         x = -x
     z = np.sum(x * np.exp(-2j * np.pi * beats[ok]))
-    period = 60.0 / np.nanmedian(d["bpm"][a:b])
     return float(-np.angle(z) / (2 * np.pi) * period * 1000), float(2 * abs(z) / ok.sum())
 
 
-def sync_table(run: Path) -> list[dict]:
+def beat_timing(d: dict[str, np.ndarray], a: int, b: int, col: str, peak_down: bool) -> tuple[float, float]:
+    """拍の時計（PLL）の拍に対するずれ。"""
+    beats = d["beat_index"][a:b] + d["phase"][a:b]
+    return lock_to_beats(beats, d[col][a:b], 60.0 / np.nanmedian(d["bpm"][a:b]), peak_down)
+
+
+def sync_table(run: Path, truth: Path | None = None) -> list[dict]:
     d, _ = read_csv(run / "motion.csv")
+    true_beats = None
+    if truth is not None and (run / "playback.json").exists():
+        tr, _ = read_csv(truth)
+        # ログの各時刻での、本当の拍の番号（曲が鳴り始めた時刻で合わせる）
+        true_beats = np.interp(d["t"] - playback_offset(run), tr["t_s"], np.arange(len(tr["t_s"])),
+                               left=np.nan, right=np.nan)
     rows = []
     for a, b in segments(d):
         r = {"t0": float(d["t"][a]), "t1": float(d["t"][b - 1]), "bpm": float(np.nanmedian(d["bpm"][a:b]))}
         for axis, col, down in (("z", "z_mm", True), ("pitch", "pitch_deg", False)):
             for src in ("cmd", "meas"):
                 r[f"{src}_{axis}_ms"], r[f"{src}_{axis}_amp"] = beat_timing(d, a, b, f"{src}_{col}", down)
+                if true_beats is not None:
+                    r[f"true_{src}_{axis}_ms"], _ = lock_to_beats(true_beats[a:b], d[f"{src}_{col}"][a:b],
+                                                                  60.0 / r["bpm"], down)
         rows.append(r)
     return rows
 
@@ -183,12 +209,15 @@ def main() -> int:
         summary["tempo"] = fig_tempo(args.truth, args.offline, args.run, args.out_dir / "fig_tempo.png")
     sync_run = args.sync_run or args.run
     if sync_run:
-        table = summary["sync"] = sync_table(sync_run)
+        table = summary["sync"] = sync_table(sync_run, args.truth)
         lead = json.loads((sync_run / "config.json").read_text())["sync"]["lead_s"]
         print(f"拍とのずれ（{sync_run.name}、負 = 拍より前、先読み {lead:.2f} 秒）")
         for r in table:
             print(f"  {r['t0']:5.1f}–{r['t1']:5.1f} 秒 {r['bpm']:5.1f} BPM: 上下 z 指令 {r['cmd_z_ms']:+5.0f} ms → 実測 "
                   f"{r['meas_z_ms']:+4.0f} ms、うなずき pitch 指令 {r['cmd_pitch_ms']:+5.0f} ms → 実測 {r['meas_pitch_ms']:+4.0f} ms")
+            if "true_meas_z_ms" in r:
+                print(f"      本当の拍に対して: 上下 z 実測 {r['true_meas_z_ms']:+4.0f} ms、"
+                      f"うなずき pitch 実測 {r['true_meas_pitch_ms']:+4.0f} ms")
         fig_sync(sync_run, table, lead, args.out_dir / "fig_sync.png")
     args.out_dir.mkdir(parents=True, exist_ok=True)
     (args.out_dir / "logs_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1))

@@ -79,6 +79,10 @@ class Recorder:
     def _rel(self, t: float) -> float:
         return t - (self._t0 or 0.0)
 
+    def relative(self, t: float) -> float:
+        """A monotonic time as seconds from the start of the control loop (the `t` of the CSV logs)."""
+        return self._rel(t)
+
     def motion(self, now: float, state: SyncState, target: MotionTarget, phase_error: float, meas: np.ndarray | None,
                style: str = "") -> None:
         mz = mr = mp = my = ""

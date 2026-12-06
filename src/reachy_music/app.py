@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import logging
 import threading
 import time
@@ -16,7 +17,7 @@ from pathlib import Path
 
 import yaml
 
-from reachy_music.audio_sources import AudioSource, make_audio_source
+from reachy_music.audio_sources import AudioSource, FileSource, make_audio_source
 from reachy_music.beat_backends import make_backend
 from reachy_music.beat_tracker import BeatTracker, Metronome
 from reachy_music.choreography import Choreographer, SafetyLimiter
@@ -72,11 +73,13 @@ def _tracker_loop(cfg: Config, tracker: BeatTracker | None, ring: RingBuffer, ma
         stop.wait(max(0.0, hop - (time.monotonic() - t_loop)))
 
 
-def run(cfg: Config, duration: float | None = None) -> int:
+def run(cfg: Config, duration: float | None = None, play: str | None = None) -> int:
     use_metronome = cfg.tracker.backend == "metronome"
     use_audio = not use_metronome or bool(cfg.audio.file.path and cfg.audio.source == "file")
     if cfg.audio.source == "reachy" and cfg.robot.mode == "dry":
         raise SystemExit("--audio reachy needs --robot sim or real")
+    if play and cfg.audio.source == "file":
+        raise SystemExit("--play is for listening with a microphone (--audio host_mic / reachy); use --wav for files")
 
     # 1) AI モデルを先に読み込む（読み込み中に曲が始まらないように）
     tracker = None
@@ -91,6 +94,8 @@ def run(cfg: Config, duration: float | None = None) -> int:
     stop = threading.Event()
     recorder = Recorder(cfg) if cfg.log.enabled else None
     source: AudioSource | None = None
+    player: FileSource | None = None
+    play_ring: RingBuffer | None = None
     tracker_thread: threading.Thread | None = None
 
     try:
@@ -107,12 +112,28 @@ def run(cfg: Config, duration: float | None = None) -> int:
         )
         tracker_thread.start()
 
+        # 音楽を Mac で鳴らし、マイクで聴く（--play）。解析はしない（聴くのはマイク）
+        if play:
+            pcfg = copy.deepcopy(cfg.audio)
+            pcfg.file.path, pcfg.file.play = play, True
+            player = FileSource(pcfg)
+            play_ring = RingBuffer(1.0, cfg.audio.sample_rate)
+            player.start(play_ring)
+
         # 4) 50Hz 制御ループ
-        _control_loop(cfg, bridge, source, mailbox, recorder, duration)
+        _control_loop(cfg, bridge, player or source, mailbox, recorder, duration)
     except KeyboardInterrupt:
         log.info("interrupted")
     finally:
         stop.set()
+        if player is not None:
+            player.stop()
+            _, t_end = play_ring.latest(0.0)
+            if recorder is not None and t_end is not None:
+                # 曲の先頭がスピーカーから鳴った時刻（ログの t）。正解の拍と比べるときに使う
+                t_music = t_end - player._pos / player.file_rate
+                recorder.write_json("playback.json", {"file": Path(play).name, "file_start_s": cfg.audio.file.start_s,
+                                                      "t_start_s": recorder.relative(t_music)})
         if source is not None:
             try:
                 source.stop()
@@ -210,6 +231,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--audio", choices=["file", "host_mic", "reachy"], help="audio source")
     p.add_argument("--wav", help="audio file for --audio file (wav/flac/mp3...)")
     p.add_argument("--no-play", action="store_true", help="analyse the file without playing it on the Mac")
+    p.add_argument("--play", metavar="WAV",
+                   help="play this file on the Mac while listening with --audio host_mic or reachy (tests, videos)")
     p.add_argument("--start", type=float, help="start position in the file [s]")
     p.add_argument("--backend", choices=["beat_this", "metronome"], help="beat tracker")
     p.add_argument("--bpm", type=float, help="tempo for --backend metronome")
@@ -264,4 +287,4 @@ def main(argv: list[str] | None = None) -> int:
     cfg = config_from_args(args)
     if cfg.audio.source == "file" and not cfg.audio.file.path and cfg.tracker.backend != "metronome":
         raise SystemExit("give an audio file with --wav, or use --audio host_mic / reachy, or --backend metronome")
-    return run(cfg, args.duration)
+    return run(cfg, args.duration, args.play)
