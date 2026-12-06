@@ -15,6 +15,7 @@ import threading
 import time
 from pathlib import Path
 
+import numpy as np
 import yaml
 
 from reachy_music.audio_sources import AudioSource, FileSource, make_audio_source
@@ -73,7 +74,7 @@ def _tracker_loop(cfg: Config, tracker: BeatTracker | None, ring: RingBuffer, ma
         stop.wait(max(0.0, hop - (time.monotonic() - t_loop)))
 
 
-def run(cfg: Config, duration: float | None = None, play: str | None = None) -> int:
+def run(cfg: Config, duration: float | None = None, play: str | None = None, save_audio: bool = False) -> int:
     use_metronome = cfg.tracker.backend == "metronome"
     use_audio = not use_metronome or bool(cfg.audio.file.path and cfg.audio.source == "file")
     if cfg.audio.source == "reachy" and cfg.robot.mode == "dry":
@@ -106,6 +107,8 @@ def run(cfg: Config, duration: float | None = None, play: str | None = None) -> 
         # 3) 音源とトラッカーを開始
         if use_audio:
             source = make_audio_source(cfg.audio, bridge)
+            if save_audio and cfg.audio.source != "file":
+                source.tap = []
             source.start(ring)
         tracker_thread = threading.Thread(
             target=_tracker_loop, args=(cfg, tracker, ring, mailbox, recorder, stop), daemon=True, name="tracker"
@@ -126,12 +129,14 @@ def run(cfg: Config, duration: float | None = None, play: str | None = None) -> 
         log.info("interrupted")
     finally:
         stop.set()
+        song_offset = None  # ログの t − 曲の中の時刻
         if player is not None:
             player.stop()
             _, t_end = play_ring.latest(0.0)
             if recorder is not None and t_end is not None:
                 # 曲の先頭がスピーカーから鳴った時刻（ログの t）。正解の拍と比べるときに使う
                 t_music = t_end - player._pos / player.file_rate
+                song_offset = recorder.relative(t_music) - cfg.audio.file.start_s
                 recorder.write_json("playback.json", {"file": Path(play).name, "file_start_s": cfg.audio.file.start_s,
                                                       "t_start_s": recorder.relative(t_music)})
         if source is not None:
@@ -142,6 +147,12 @@ def run(cfg: Config, duration: float | None = None, play: str | None = None) -> 
             gaps = getattr(source, "gaps", None)
             if recorder is not None and gaps is not None:
                 recorder.write_json("audio_stats.json", gaps.stats.as_dict())
+            if recorder is not None and source.tap and source.tap_t_end is not None:
+                # マイクの音（tools/eval_offline.py で、曲の正解の拍と比べられる）
+                t_end = recorder.relative(source.tap_t_end)
+                extra = {"song_t_end": t_end - song_offset} if song_offset is not None else {}
+                np.savez_compressed(recorder.dir / "mic.npz", mic=np.concatenate(source.tap), t_end=t_end,
+                                    sr=cfg.audio.sample_rate, **extra)
         if tracker_thread is not None:
             tracker_thread.join(timeout=2.0)
         bridge.stop()
@@ -231,6 +242,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--audio", choices=["file", "host_mic", "reachy"], help="audio source")
     p.add_argument("--wav", help="audio file for --audio file (wav/flac/mp3...)")
     p.add_argument("--no-play", action="store_true", help="analyse the file without playing it on the Mac")
+    p.add_argument("--save-audio", action="store_true", help="save what the microphone heard (mic.npz in the log)")
     p.add_argument("--play", metavar="WAV",
                    help="play this file on the Mac while listening with --audio host_mic or reachy (tests, videos)")
     p.add_argument("--start", type=float, help="start position in the file [s]")
@@ -287,4 +299,4 @@ def main(argv: list[str] | None = None) -> int:
     cfg = config_from_args(args)
     if cfg.audio.source == "file" and not cfg.audio.file.path and cfg.tracker.backend != "metronome":
         raise SystemExit("give an audio file with --wav, or use --audio host_mic / reachy, or --backend metronome")
-    return run(cfg, args.duration, args.play)
+    return run(cfg, args.duration, args.play, args.save_audio)

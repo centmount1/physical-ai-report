@@ -12,6 +12,11 @@
 のどちらかで推定する。結果は logs/eval/<曲>_drop<割合>_<方法>.csv に保存する。
 
     uv run python tools/eval_offline.py media/songs/medley_demo.wav --drop 0.016 --drop-handling compress
+
+マイクで録った音（tools/mic_check.py --play <曲> --save の .npz、または reachy-music --play <曲> --save-audio の
+mic.npz）も、曲の時間軸に合わせてから同じように評価できる。正解は --truth で渡す。
+
+    uv run python tools/eval_offline.py logs/mic_reachy_<日時>.npz --truth media/songs/medley_demo.beats.csv
 """
 
 from __future__ import annotations
@@ -89,19 +94,45 @@ class LossyStream:
         return int(self._received[k])
 
 
+def load_recording(path: Path, sr: int) -> np.ndarray:
+    """A microphone recording placed on the song's time axis (sample 0 = start of the song)."""
+    d = np.load(path, allow_pickle=True)
+    if int(d["sr"]) != sr:
+        raise SystemExit(f"録音のサンプリング周波数 {int(d['sr'])} Hz が設定 {sr} Hz と違います")
+    mic = d["mic"].astype(np.float32)
+    if "song_t_end" in d.files:  # reachy-music --save-audio（入力の遅れは補正済み）
+        song_t_end = float(d["song_t_end"])
+        print(f"\n{path.name}: 録音の最後は曲の {song_t_end:.2f} 秒")
+    else:  # tools/mic_check.py --play --save: 再生した音と比べて遅れを求める
+        from mic_check import estimate_offset
+
+        ref, ref_t_end, mic_t_end = d["ref"], float(d["ref_t_end"]), float(d["mic_t_end"])
+        lag, corr = estimate_offset(ref, ref_t_end, mic, mic_t_end, sr)
+        song_t_end = mic_t_end - lag - (ref_t_end - (len(ref) - 1) / sr)
+        print(f"\n{path.name}: 入力の遅れ {lag * 1000:.0f} ms（相関 {corr:.2f}）で曲に合わせた")
+    last = int(round(song_t_end * sr))
+    first = last - (len(mic) - 1)
+    audio = np.zeros(last + 1, dtype=np.float32)
+    audio[max(0, first):] = mic[max(0, -first):]
+    return audio
+
+
 def evaluate(wav: Path, cfg, backend, out_dir: Path, drop: float = 0.0, handling: str = "fill",
-             seed: int = 0) -> None:
+             seed: int = 0, truth: Path | None = None) -> None:
     import soundfile as sf
     import soxr
 
-    truth_path = wav.with_name(wav.stem + ".beats.csv")
+    truth_path = truth or wav.with_name(wav.stem + ".beats.csv")
     if not truth_path.exists():
-        raise SystemExit(f"正解ファイルがありません: {truth_path}")
+        raise SystemExit(f"正解ファイルがありません: {truth_path}（録音には --truth を付ける）")
     beats, meter_at_beat, bpm = load_truth(truth_path)
     meters = sorted(set(meter_at_beat.tolist()))
-    audio, sr0 = sf.read(str(wav), dtype="float32", always_2d=True)
     sr = cfg.audio.sample_rate
-    audio = soxr.resample(audio.mean(axis=1), sr0, sr)
+    if wav.suffix == ".npz":
+        audio = load_recording(wav, sr)
+    else:
+        audio, sr0 = sf.read(str(wav), dtype="float32", always_2d=True)
+        audio = soxr.resample(audio.mean(axis=1), sr0, sr)
     tracker = BeatTracker(backend, cfg.tracker, sr)
     stream = LossyStream(audio, sr, drop, handling, seed) if drop > 0 else None
     if stream is not None:
@@ -170,7 +201,8 @@ def evaluate(wav: Path, cfg, backend, out_dir: Path, drop: float = 0.0, handling
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("wavs", nargs="+", type=Path)
+    ap.add_argument("wavs", nargs="+", type=Path, help="曲ファイル（.wav など）か、マイクの録音（.npz）")
+    ap.add_argument("--truth", type=Path, help="正解の拍（<曲>.beats.csv）。録音（.npz）を評価するときに使う")
     ap.add_argument("--out-dir", type=Path, default=ROOT / "logs" / "eval")
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                     help="設定の上書き（例: tracker.tempo_fit=quadratic）")
@@ -187,7 +219,7 @@ def main() -> int:
     backend.warmup(cfg.audio.sample_rate)
     t0 = time.perf_counter()
     for wav in args.wavs:
-        evaluate(wav, cfg, backend, args.out_dir, args.drop, args.drop_handling, args.seed)
+        evaluate(wav, cfg, backend, args.out_dir, args.drop, args.drop_handling, args.seed, args.truth)
     print(f"\n所要時間 {time.perf_counter() - t0:.0f} 秒")
     return 0
 

@@ -100,12 +100,14 @@ def test_robot_mic_source_keeps_the_time_axis(fill):
     bridge = FakeBridge(100, lost={20, 50, 51, 80})
     ring = RingBuffer(5.0, SR)
     src = ReachyMicSource(AudioCfg(source="reachy", fill_gaps=fill), bridge)
+    src.tap = []
     src.start(ring)
     assert bridge.done.wait(5.0)
     time.sleep(0.05)
     src.stop()
     audio, _ = ring.latest(5.0)
     assert len(audio) == (100 if fill else 96) * PACKET
+    assert sum(len(x) for x in src.tap) == len(audio)  # --save-audio で保存する音も同じ
 
 
 def test_filled_stream_has_no_drift_but_compressed_stream_does():

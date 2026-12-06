@@ -35,6 +35,14 @@ def _stream_offset(stream_time: float, current_time: float, fallback: float) -> 
 class AudioSource(ABC):
     def __init__(self) -> None:
         self.finished = threading.Event()
+        # マイクの音を全部とっておく（reachy-music --save-audio）。None なら保存しない
+        self.tap: list[np.ndarray] | None = None
+        self.tap_t_end: float | None = None  # とっておいた最後のサンプルの時刻（monotonic、入力の遅れは補正済み）
+
+    def _keep(self, mono: np.ndarray, t_end: float) -> None:
+        if self.tap is not None:
+            self.tap.append(np.array(mono, dtype=np.float32))
+            self.tap_t_end = t_end
 
     @abstractmethod
     def start(self, ring: RingBuffer) -> None: ...
@@ -158,6 +166,7 @@ class HostMicSource(AudioSource):
             # 最後のサンプルが録音された時刻
             t_end = time.monotonic() + offset + (frames - 1) / sr - self.cfg.input_latency_s
             ring.write(indata[:, 0].copy(), t_end)
+            self._keep(indata[:, 0], t_end)
 
         self._stream = sd.InputStream(
             samplerate=sr,
@@ -236,6 +245,7 @@ class ReachyMicSource(AudioSource):
                 mono = resampler.resample_chunk(mono)
             # 最後のサンプルが Mac に届いた時刻。そこから入力経路の遅れ（実測）を引く
             ring.write(mono, t_arrival - self.cfg.input_latency_s)
+            self._keep(mono, t_arrival - self.cfg.input_latency_s)
 
     def stop(self) -> None:
         self._stop.set()
