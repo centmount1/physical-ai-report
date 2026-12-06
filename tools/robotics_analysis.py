@@ -10,7 +10,7 @@
    テンポを上げたときの慣性の分）と周波数応答を求める。
    実機のログ（指令と実測）があれば、周波数ごとの振幅比と遅れを測り、「むだ時間 + 一次遅れ」のモデルを当てはめる。
 
-結果は --out-dir（既定 logs/analysis）に summary.json と図（PNG）で保存する。
+結果は --out-dir（既定 logs/analysis）に robotics_summary.json と図（PNG）で保存する。
 """
 
 from __future__ import annotations
@@ -649,7 +649,7 @@ def main() -> int:
         fig_freq_response(real, sweeps, sim_fr, model, args.out_dir / "fig_freq_response.png")
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    (args.out_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1))
+    (args.out_dir / "robotics_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1))
     return 0
 
 

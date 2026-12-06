@@ -191,7 +191,7 @@ def main() -> int:
                   f"{r['meas_z_ms']:+4.0f} ms、うなずき pitch 指令 {r['cmd_pitch_ms']:+5.0f} ms → 実測 {r['meas_pitch_ms']:+4.0f} ms")
         fig_sync(sync_run, table, lead, args.out_dir / "fig_sync.png")
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    (args.out_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1))
+    (args.out_dir / "logs_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1))
     return 0
 
 
