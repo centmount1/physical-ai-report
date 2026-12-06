@@ -150,7 +150,7 @@ uv run reachy-music --config config/real.yaml --audio file --wav media/songs/med
 # Mac のマイクで聴く（音楽は別の機器で流す）
 uv run reachy-music --config config/real.yaml --config config/host_mic.yaml
 
-# ロボットのマイクで聴く（WebRTC。受信バッファを 80 ms に広げて使う）
+# ロボットのマイクで聴く（WebRTC。静止していれば使えるが、踊ると自分の動きの音で拍が取れなくなる。参考）
 uv run reachy-music --config config/real.yaml --config config/reachy_mic.yaml
 ```
 
@@ -227,6 +227,15 @@ SDK の匿名の利用統計を送らない場合は、`DO_NOT_TRACK=1 REACHY_MI
   | 80 ms | する | 288〜302 ms（PTS の揺れで少しずれる） | — |
 
   受信バッファを 80 ms に広げるのがいちばん効きました。無音で埋める処理は、欠けが多いときだけ役に立ちます。
+- **ロボットのマイクで聴いて踊る**（Mac から 15 cm でメドレーを再生、`--play --save-audio` で録った音を `tools/eval_offline.py` で正解と比較）:
+
+  | 条件 | ±5 BPM 以内 | 拍の位置の誤差 |
+  |---|---|---|
+  | 曲ファイル（Mac が再生する音声をそのまま解析） | 96〜100% | 0〜6 ms |
+  | ロボットのマイク・静止 | 96〜100% | 4〜13 ms |
+  | ロボットのマイク・踊りながら | 0〜58% | 156〜200 ms（前半2曲） |
+
+  踊ると、マイクに入る 200 Hz〜8 kHz の音が静止時より 15〜25 dB 大きくなりました（モーターや機構の音）。マイクは頭にあり音源のすぐ近くなので、拍の手がかりが埋もれます。そのため**本番は曲ファイルを Mac で再生しながら、その音声を解析します**（`--audio file`）。
 
 ## 設定ファイル
 
