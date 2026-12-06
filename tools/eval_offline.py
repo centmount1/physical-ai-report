@@ -27,11 +27,15 @@ from reachy_music.config import load_config, set_dotted  # noqa: E402
 
 
 def load_truth(path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Beat times, the meter in force at each beat, and the tempo of each beat."""
     rows = list(csv.DictReader(path.open()))
     t = np.array([float(r["t_s"]) for r in rows])
-    beat = np.array([int(r["beat"]) for r in rows])
     bpm = np.array([float(r["bpm"]) for r in rows])
-    return t, beat, bpm
+    if "beats_per_bar" in rows[0]:
+        meter = np.array([int(r["beats_per_bar"]) for r in rows])
+    else:
+        meter = np.full(len(rows), max(int(r["beat"]) for r in rows))
+    return t, meter, bpm
 
 
 def truth_bpm_at(t: float, beats: np.ndarray, bpm: np.ndarray) -> float:
@@ -57,8 +61,8 @@ def evaluate(wav: Path, cfg, backend, out_dir: Path) -> None:
     truth_path = wav.with_name(wav.stem + ".beats.csv")
     if not truth_path.exists():
         raise SystemExit(f"正解ファイルがありません: {truth_path}")
-    beats, beat_in_bar, bpm = load_truth(truth_path)
-    bpb = int(beat_in_bar.max())
+    beats, meter_at_beat, bpm = load_truth(truth_path)
+    meters = sorted(set(meter_at_beat.tolist()))
     audio, sr0 = sf.read(str(wav), dtype="float32", always_2d=True)
     sr = cfg.audio.sample_rate
     audio = soxr.resample(audio.mean(axis=1), sr0, sr)
@@ -71,12 +75,13 @@ def evaluate(wav: Path, cfg, backend, out_dir: Path) -> None:
         window = audio[int(start * sr): int(t * sr)]
         est = tracker.process(window, t_end=t, now=t)
         true_bpm = truth_bpm_at(t, beats, bpm)
+        true_meter = int(truth_bpm_at(t, beats, meter_at_beat))
         if est is None:
-            rows.append((t, true_bpm, np.nan, np.nan, 0, np.nan, 0.0))
+            rows.append((t, true_bpm, true_meter, np.nan, np.nan, 0, np.nan, 0.0))
         else:
             k = int(np.argmin(np.abs(beats - est.t_beat_ref)))
             phase_ms = (est.t_beat_ref - beats[k]) * 1000.0
-            rows.append((t, true_bpm, est.bpm, est.confidence, est.beats_per_bar, phase_ms, est.infer_ms))
+            rows.append((t, true_bpm, true_meter, est.bpm, est.confidence, est.beats_per_bar, phase_ms, est.infer_ms))
         t += cfg.tracker.hop_s
     arr = np.array(rows, dtype=np.float64)
 
@@ -84,11 +89,13 @@ def evaluate(wav: Path, cfg, backend, out_dir: Path) -> None:
     out_csv = out_dir / f"{wav.stem}.csv"
     with out_csv.open("w", newline="") as fh:
         w = csv.writer(fh)
-        w.writerow(["t_s", "true_bpm", "est_bpm", "confidence", "beats_per_bar", "phase_err_ms", "infer_ms"])
+        w.writerow(["t_s", "true_bpm", "true_beats_per_bar", "est_bpm", "confidence", "beats_per_bar", "phase_err_ms",
+                    "infer_ms"])
         w.writerows([[f"{v:.4f}" if isinstance(v, float) else v for v in r] for r in arr.tolist()])
 
-    tt, tb, eb, conf, meter, ph = arr[:, 0], arr[:, 1], arr[:, 2], arr[:, 3], arr[:, 4], arr[:, 5]
-    print(f"\n{wav.name}  （{len(audio) / sr:.0f} 秒、{bpb}拍子、窓 {len(arr)} 回、推論の中央値 {np.median(arr[:, 6]):.0f} ms）")
+    tt, tb, tm, eb, meter, ph = arr[:, 0], arr[:, 1], arr[:, 2], arr[:, 3], arr[:, 5], arr[:, 6]
+    print(f"\n{wav.name}  （{len(audio) / sr:.0f} 秒、{'/'.join(map(str, meters))}拍子、窓 {len(arr)} 回、"
+          f"推論の中央値 {np.median(arr[:, 7]):.0f} ms）")
     for s0, s1, b0, b1 in segments(bpm, beats):
         steady = (tt >= s0 + cfg.tracker.window_s) & (tt <= s1)
         label = f"{b0:.0f}" if abs(b1 - b0) < 3 else f"{b0:.0f}→{b1:.0f}"
@@ -97,7 +104,7 @@ def evaluate(wav: Path, cfg, backend, out_dir: Path) -> None:
             err = eb - tb
             ok = np.abs(err) <= 5
             line += (f" 誤差の中央値 {np.nanmedian(err[steady]):+.1f}、±5 以内 {100 * np.mean(ok[steady]):.0f}%、"
-                     f"拍子の正解 {100 * np.mean(meter[steady] == bpb):.0f}%")
+                     f"拍子の正解 {100 * np.mean(meter[steady] == tm[steady]):.0f}%")
             if (steady & ok).any():
                 line += f"、位相の誤差 {np.nanmedian(np.abs(ph[steady & ok])):.0f} ms"
         else:
