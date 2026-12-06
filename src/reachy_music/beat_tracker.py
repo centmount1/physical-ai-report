@@ -53,6 +53,11 @@ def estimate_grid(
     k = np.round((usable - ref) / t0)
     if len(usable) >= 3 and np.ptp(k) > 0:
         period_fit, t_ref_rel = np.polyfit(k, usable, 1)
+        if cfg.tempo_fit == "quadratic" and len(usable) >= cfg.quad_min_beats:
+            # t(k) = c2·k² + c1·k + c0（k = 0 が位相基準の拍）。c1 は基準の拍での周期 = 窓の終わりの瞬間テンポ
+            c2, c1, c0 = np.polyfit(k, usable, 2)
+            if c1 > 0 and abs(2.0 * c2 / c1) <= cfg.quad_max_change:
+                period_fit, t_ref_rel = c1, c0
     else:
         period_fit, t_ref_rel = t0, ref
     period_fit = float(period_fit)

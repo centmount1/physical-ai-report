@@ -123,7 +123,7 @@ physical-ai-report/
 │   │   ├── beat_this_backend.py # 本命（AI）
 │   │   └── librosa_backend.py   # 比較用ベースライン（任意）
 │   ├── beat_tracker.py          # 窓推論 → BeatEstimate（テンポ・位相・小節位置・信頼度）、開発用の Metronome
-│   ├── synth.py                 # テスト用の合成曲（ドラム＋和音、拍の正解つき）
+│   ├── synth.py                 # 合成曲（テスト用の make_track、デモ・評価用の render_song。拍の正解つき）
 │   ├── pll.py                   # PhaseTracker（位相同期）
 │   ├── choreography.py          # 動作生成（レイヤ合成）と SafetyLimiter
 │   ├── robot_bridge.py          # DryRunBridge / ReachyBridge（SDK の唯一の出口）
@@ -132,6 +132,8 @@ physical-ai-report/
 ├── tests/                       # pytest
 └── tools/
     ├── make_click_wav.py        # 合成曲・クリック音（BPM・拍子指定）
+    ├── make_songs.py            # デモ・評価用の5曲（一定テンポ3曲、テンポが変わる2曲）と拍の正解 CSV
+    ├── eval_offline.py          # 曲ファイルで拍推定を時間順に走らせ、正解と比べる（ロボット不要）
     ├── robot_check.py           # 実機の動作確認、各軸の向き、指令→実測の遅れの計測
     ├── mic_check.py             # マイクの音量・AI の BPM・入力の遅れ（再生音との相互相関）
     └── plot_logs.py             # CSV → レポート用グラフ
@@ -227,7 +229,7 @@ log: { dir: logs, state_rate_hz: 10 }
 - `hop_s`（0.5 秒）ごとに、リングバッファから直近 `window_s`（10 秒）を取り出して beat_this で推論する。出力は窓内の拍時刻とダウンビート時刻の列。
 - 推論の前に、窓の音量を `target_rms` にそろえる（増幅は `max_gain_db` まで）。Mac の内蔵マイクは音が小さく（rms 0.0016）、そのままでは余計な拍が混じって信頼度が 0 になったため。雑音を増幅した場合は信頼度が下がり、位相補正に使われない。
 - 窓の時刻を絶対時刻に直し、次を求める。
-  - **周期**: 拍間隔の中央値（外れ値に強い）。`[min_bpm, max_bpm]` に入るよう倍・半分で補正する。
+  - **周期**: 拍の時刻を拍番号に対して当てはめて求める（`tempo_fit`）。既定の `quadratic` は2次式で当てはめ、窓の終わり（位相基準の拍）での瞬間テンポを使う。`linear` は窓の平均テンポになり、だんだん速くなる曲で約 5 BPM 遅れた（合成曲での評価: ±5 BPM 以内が 65% → 99%）。`[min_bpm, max_bpm]` に入るよう倍・半分で補正する。
   - **位相基準**: 窓の末尾から `edge_margin_s` より前にある最後の拍を `t_beat_ref` とする。
   - **小節位置**: `t_beat_ref` の直前のダウンビートから数えた拍数で決める。`beats_per_bar` はダウンビート間の拍数の中央値。
   - **信頼度**: 拍間隔のばらつき（変動係数）と、窓内の拍数から 0..1 で算出する。ほぼ無音（`min_rms` 未満）のときは推定しない。
@@ -361,7 +363,7 @@ BeatEstimate 受信時（confidence ≥ min_confidence のとき）:
 | 2 | ~~beat_this の推論時間~~ | **済**: 10 秒窓で CPU 約 74ms、MPS 約 42ms |
 | 3 | ~~指令から動作までの遅れ（`lead_s`）~~ | **済**: 実機 pitch / z で約 160ms → `config/real.yaml` で `lead_s: 0.16`。シミュレーターは約 130ms |
 | 4 | ~~`create_head_pose` の引数と pitch の符号~~ | **済**: 実機で pitch + は下向き（`pitch_sign: 1` のまま）。アンテナは右 +・左 − で左右対称 |
-| 5 | 使用楽曲 | ロイヤリティフリー音源を確定する |
+| 5 | 使用楽曲 | 自作の合成曲（`tools/make_songs.py`）を候補にする。市販曲を使う場合はロイヤリティフリーのものに限る |
 
 ---
 

@@ -146,3 +146,30 @@ def test_beat_this_on_quiet_noisy_music(beat_this_backend):
     assert est is not None
     assert est.bpm == pytest.approx(110, abs=2)
     assert est.confidence > 0.5
+
+
+def test_quadratic_fit_follows_accelerando():
+    """Beats speeding up 100 -> 140 BPM: the quadratic fit reports the tempo at the end of the window."""
+    from reachy_music.synth import Section, beat_grid
+
+    beats, bpm = beat_grid((Section(10, 100, 140),), 4)
+    window_end = 12.0
+    rel = beats[beats < window_end - 0.05]
+    cfg_lin, cfg_quad = TrackerCfg(tempo_fit="linear"), TrackerCfg(tempo_fit="quadratic")
+    lin = estimate_grid(rel, np.array([]), window_end, window_end, cfg_lin)
+    quad = estimate_grid(rel, np.array([]), window_end, window_end, cfg_quad)
+    ref = rel[rel <= window_end - cfg_quad.edge_margin_s][-1]
+    true_bpm = float(bpm[np.flatnonzero(beats == ref)[0]])
+    assert abs(quad.bpm - true_bpm) < 1.0
+    assert abs(lin.bpm - true_bpm) > 3.0  # the window average lags behind
+    # テンポが拍ごとに一定量変わる格子は厳密な2次式ではないので、数 ms の誤差は許す
+    assert quad.t_beat_ref == pytest.approx(ref, abs=0.010)
+    assert abs(quad.t_beat_ref - ref) < abs(lin.t_beat_ref - ref)
+
+
+def test_quadratic_fit_equals_linear_on_steady_tempo():
+    beats, downs = grid(0.5, 10.0)
+    lin = estimate_grid(beats, downs, 10.0, 0.0, TrackerCfg(tempo_fit="linear"))
+    quad = estimate_grid(beats, downs, 10.0, 0.0, TrackerCfg(tempo_fit="quadratic"))
+    assert quad.period_s == pytest.approx(lin.period_s, abs=1e-6)
+    assert quad.t_beat_ref == pytest.approx(lin.t_beat_ref, abs=1e-6)

@@ -56,6 +56,9 @@ class TrackerCfg:
     max_bpm: float = 180.0
     min_beats: int = 4
     min_downbeats: int = 3
+    tempo_fit: str = "quadratic"  # linear（窓の平均テンポ）| quadratic（窓の終わりの瞬間テンポ）
+    quad_min_beats: int = 8  # quadratic を使う最少の拍数
+    quad_max_change: float = 0.05  # 1拍あたりの周期の変化率がこれを超える当てはめは捨てる
     min_rms: float = 0.0003
     target_rms: float = 0.05  # 推論の前に音量をこの値にそろえる
     max_gain_db: float = 40.0  # そろえるときの増幅の上限
