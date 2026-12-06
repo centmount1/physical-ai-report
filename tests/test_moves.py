@@ -150,3 +150,9 @@ def test_one_switch_for_a_gradual_tempo_transition():
     _, styles, switches, _ = run(ChoreoCfg(seed=6), [(8.0, 96), *ramp, (8.0, 128)])
     assert len(styles) == 2
     assert switches[1][1].bpm == pytest.approx(128, abs=0.5)
+
+
+def test_brief_meter_blip_between_songs_does_not_switch():
+    """On the real robot the meter estimate flickered to 3/4 for ~1 s in the gap between two 4/4 songs."""
+    _, styles, _, _ = run(ChoreoCfg(seed=7), [(8.0, 96, 4), (1.2, 96, 3), (8.0, 96, 4)])
+    assert len(styles) == 1

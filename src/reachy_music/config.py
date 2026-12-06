@@ -103,8 +103,9 @@ class ChoreoCfg:
     body_move: str = "bar"  # 体の技（moves.BODY_MOVES）
     seed: int | None = None  # 乱数の種（null = 毎回ちがう組み合わせ）
     switch_tempo_change: float = 0.12  # テンポがこの割合以上変わったら「曲が変わった」とみなす
-    switch_hold_s: float = 1.0  # テンポ（拍子）がこの時間落ち着いていたら判定する [s]
-    switch_settle: float = 0.04  # 「落ち着いている」とみなすテンポのばらつき（最大/最小 - 1）
+    switch_hold_s: float = 1.0  # テンポがこの時間落ち着いていたら判定する [s]
+    switch_settle: float = 0.025  # 「落ち着いている」とみなすテンポのばらつき（最大/最小 - 1）
+    switch_meter_hold_s: float = 3.0  # 拍子の系統がこの時間続けて変わっていたら切り替える [s]
     switch_min_conf: float = 0.5  # 切り替えの判定に使う最低の信頼度
     blend_beats: float = 1.0  # 前の技から新しい技へ混ぜる長さ [拍]
 

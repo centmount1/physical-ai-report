@@ -114,7 +114,8 @@ class Choreographer:
 
     曲の変わり目は、直近 switch_hold_s のあいだテンポが落ち着いていて（ばらつき switch_settle 以内）、
     前に技を選んだときのテンポから switch_tempo_change 以上変わったとき、または拍子の系統
-    （2・4拍子系 ↔ 3拍子系）が switch_hold_s 続けて変わったときとする。テンポが動いている途中では
+    （2・4拍子系 ↔ 3拍子系）が switch_meter_hold_s 続けて変わったときとする（曲の切れ目で拍子の推定が
+    一瞬揺れることがあるので、拍子は長めに見る）。テンポが動いている途中では
     切り替えない（1回の曲の変わり目で2回切り替わらないように）。切り替えは次の小節の頭で、
     blend_beats 拍かけて混ぜる。
     """
@@ -168,15 +169,17 @@ class Choreographer:
         if self._ref_meter == 0 and family:
             self._ref_meter = family  # 拍子が後からわかったときは、変化とみなさない
         self._history.append((t, state.bpm, family))
-        while self._history and t - self._history[0][0] > cfg.switch_hold_s:
+        keep = max(cfg.switch_hold_s, cfg.switch_meter_hold_s)
+        while self._history and t - self._history[0][0] > keep:
             self._history.popleft()
         span = t - self._history[0][0]
-        if span >= 0.9 * cfg.switch_hold_s and not self._armed:
-            bpms = [b for _, b, _ in self._history]
-            settled = max(bpms) / min(bpms) - 1.0 <= cfg.switch_settle
+        if not self._armed:
+            recent = [b for ti, b, _ in self._history if t - ti <= cfg.switch_hold_s]
+            settled = span >= 0.9 * cfg.switch_hold_s and max(recent) / min(recent) - 1.0 <= cfg.switch_settle
             tempo_changed = settled and abs(math.log(state.bpm / self._ref_bpm)) > math.log1p(cfg.switch_tempo_change)
             families = {f for _, _, f in self._history}
-            meter_changed = len(families) == 1 and family and self._ref_meter and family != self._ref_meter
+            meter_changed = (span >= 0.9 * cfg.switch_meter_hold_s and len(families) == 1 and family
+                             and self._ref_meter and family != self._ref_meter)
             self._armed = bool(tempo_changed or meter_changed)
         if self._armed and new_beat and (state.bar_pos == 1 or state.beats_per_bar == 0):
             self._switch(state, t, first=False)
