@@ -5,7 +5,7 @@ Reachy Mini が音楽を聴き、AI（[beat_this](https://github.com/CPJKU/beat_
 
 - 動作確認: Reachy Mini Wireless（実機）と MuJoCo シミュレーター、macOS（Apple Silicon）
 - ROS 2 は使わず、Python だけで動きます（uv で環境を再現）
-- デモ動画: （公開後にリンクを追加）
+- デモ動画: https://youtu.be/JZ4fy_4yIlQ （実機で1テイク・倍速なし。音は撮影した iPhone の音）
 
 ## 特徴
 
