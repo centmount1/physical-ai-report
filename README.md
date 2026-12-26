@@ -74,7 +74,7 @@ flowchart LR
 - **IK はロボット側で解きます。** Mac が送るのは頭の姿勢（世界座標）です。それをモーター 7 個の角度に直すのは、ロボット側のデーモンです。また、デーモンはモーターの角度から FK で頭の姿勢を求めて送り返します。ログの「実測」はこの値です。
 - **HTTP の API** は、デーモンの状態、アプリが動いていないか、モーターの状態、ソフトの更新の確認に使います。
 - **ロボットのマイク**は WebRTC（GStreamer、Opus で 20 ms ごとのパケット）で受け取ります。
-  - SDK の受信バッファは 10 ms です。Wi-Fi では、締め切りに間に合わないパケットが捨てられ、音声の約 1% が失われていました（`tools/mic_check.py` で測定）。
+  - SDK の受信バッファは 10 ms です。Wi-Fi では、締め切りに間に合わないパケットが捨てられ、音声の約 1% が失われていました（再生した音と録音の相互相関で測定）。
   - 届いた分だけをつなげると、音声の時間が縮みます。その結果、BPM が高めに出て、拍の位置もずれます。
   - そこで、受信バッファを 80 ms に広げます（`robot.webrtc_latency_ms`。SDK の設定ファイルは書き換えず、このプロセスの中だけで変えます）。すると欠けはほぼなくなり、音は約 0.29 秒遅れで一定に届きます。
   - 欠けた分を GStreamer のバッファの時刻（PTS）を見て無音で埋める処理（`audio.fill_gaps`、`audio_timing.py`）も作りました。ただし PTS は到着に合わせて付け直された時刻で揺れるため、80 ms ではかえってずれます。そのため、既定では使いません。
@@ -147,11 +147,11 @@ uv run reachy-music --robot sim --audio file --wav media/songs/medley_demo.wav  
 # 音声ファイルを Mac で再生しながら
 uv run reachy-music --config config/real.yaml --audio file --wav media/songs/medley_demo.wav
 
-# Mac のマイクで聴く（音楽は別の機器で流す）
-uv run reachy-music --config config/real.yaml --config config/host_mic.yaml
+# Mac のマイクで聴く（音楽は別の機器で流す。入力の遅れの実測 0.05 秒）
+uv run reachy-music --config config/real.yaml --audio host_mic --set audio.input_latency_s=0.05
 
-# ロボットのマイクで聴く（WebRTC。静止していれば使えるが、踊ると自分の動きの音で拍が取れなくなる。参考）
-uv run reachy-music --config config/real.yaml --config config/reachy_mic.yaml
+# ロボットのマイクで聴く（WebRTC。入力の遅れの実測 0.29 秒。静止していれば使えるが、踊ると自分の動きの音で拍が取れなくなる。参考）
+uv run reachy-music --config config/real.yaml --audio reachy --set audio.input_latency_s=0.29
 ```
 
 SDK の匿名の利用統計を送らない場合は、`DO_NOT_TRACK=1 REACHY_MINI_TELEMETRY=0` を付けて実行します。
@@ -174,9 +174,7 @@ SDK の匿名の利用統計を送らない場合は、`DO_NOT_TRACK=1 REACHY_MI
 | `uv run python tools/make_songs.py` | デモ曲と拍の正解を作る |
 | `uv run python tools/eval_offline.py media/songs/*.wav` | 本番と同じ窓推論を曲ファイルに走らせ、正解と比べる（ロボット不要）。区間ごとの BPM 誤差、拍子の正解率、位相の誤差、テンポが変わってから追いつくまでの時間を表示。`--drop 0.01 --drop-handling compress` または `fill` で、ロボットのマイクで起きる音声の欠けを再現 |
 | `uv run python tools/robot_check.py --robot real` | 起床 → 正面で静止 → 首振りの正弦波で指令 → 実測の遅れを測る → 就寝。`--poses` で各軸の向きを1つずつ確認 |
-| `uv run python tools/mic_check.py --source host_mic --play <曲>` | 音の入力経路の遅れを測る（再生した音と録音の相互相関）。2 秒ごとの遅れの変化から、失われた音声の割合も求める。`--source reachy --probe` でロボットのマイクも（`--jitter-ms`、`--fill` / `--no-fill` で比較）。`--analyze <録音.npz>` で保存した録音を後から調べる |
 | `uv run python tools/plot_logs.py --run logs/<日時> ...` | 実行ログから、テンポの追従と技の切り替え、拍との同期（頭が一番下がる時刻と拍のずれ）の図を作る |
-| `uv run python tools/make_video.py --camera <撮影.mov> --run logs/<日時>` | 撮影した動画と実行ログから提出用の動画を作る（タイトル → しくみ → 本番（カメラの映像 ＋ 解析画面 ＋ 字幕）→ 結果 → おわり）。映像と曲は音声の相互相関で自動で合わせ、音声は元の曲に差し替え、位置情報などのメタデータは入れない。`--camera` を省くと灰色の画面で試作 |
 | `uv run python tools/robotics_analysis.py --logs logs/<日時> ...` | 座標系・運動学・動力学の分析（下記）。実機のダンスのログを渡すと、応答のモデルも当てはめる |
 
 ## ロボット工学の観点から
@@ -219,7 +217,7 @@ SDK の匿名の利用統計を送らない場合は、`DO_NOT_TRACK=1 REACHY_MI
   | 3% | 無音で埋める | −0.3〜0.0 | 0〜7 ms | 100% |
 
   詰めると BPM が高めに出て、拍の位置もずれます。無音で埋めると、欠けのない場合と同じ精度に戻ります。
-- **ロボットのマイクの実測**（`tools/mic_check.py --source reachy --probe --seconds 20`、ロボットは静止）:
+- **ロボットのマイクの実測**（試験音を Mac で 20 秒鳴らし、録音との相互相関で遅れを測定。ロボットは静止）:
 
   | 受信バッファ | 欠けを無音で埋める | 2 秒ごとの遅れ | 失われた音声 |
   |---|---|---|---|
@@ -245,8 +243,6 @@ SDK の匿名の利用統計を送らない場合は、`DO_NOT_TRACK=1 REACHY_MI
 |---|---|
 | `config/default.yaml` | すべての設定の既定値（説明つき） |
 | `config/real.yaml` | 実機用（遅れの実測値と先読み時間 0.20 秒） |
-| `config/host_mic.yaml` | Mac のマイクを使うとき（入力の遅れ 0.05 秒） |
-| `config/reachy_mic.yaml` | ロボットのマイクを使うとき（受信バッファ 80 ms での入力の遅れ 0.29 秒） |
 | `config/local.yaml` | 手元だけの設定（ホスト名など。git の管理外） |
 
 `default.yaml` → `local.yaml` → `--config`（複数可、書いた順）の順に読み、後のものほど優先されます。最後に `--set` が上書きします。
@@ -284,7 +280,7 @@ PLL の収束、全スタイルの振付が安全範囲に収まること、曲�
 
 - Python のパッケージとキャッシュは、すべてプロジェクトの中（`.venv/`、`.uv-cache/`、`.cache/`）に置きます。グローバルには何もインストールしません。
 - `scripts/sim.sh` は、シミュレーターの設定ファイルもプロジェクト内（`.cache/home`）に書きます。
-- ログ・録音・音源（`logs/`、`media/`）は git の管理外です。
+- git に入れるのは、課題に必要な最小限のファイルだけです。`.gitignore` は全部を対象外にしてから、公開するものだけを列挙しています。ログ・録音・音源（`logs/`、`media/`）は入れません。
 
 ## 参考・使用したもの
 

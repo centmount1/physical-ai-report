@@ -133,7 +133,7 @@ def run(cfg: Config, duration: float | None = None, play: str | None = None, sav
         if player is not None:
             player.stop()
         # 曲を Mac で鳴らした回は、曲の先頭がスピーカーから鳴った時刻（ログの t）を残す。
-        # 正解の拍と比べるときや、動画に解析画面を重ねるとき（tools/make_video.py）に使う
+        # 正解の拍と比べるときや、動画に解析画面を重ねるときに使う
         played, played_ring = player, play_ring
         if played is None and isinstance(source, FileSource) and source.play:
             played, played_ring = source, ring

@@ -1,27 +1,57 @@
-# Python / uv
-.venv/
-.uv-cache/
+# 公開リポジトリには、課題に必要な最小限のファイルだけを入れる。
+# まず全部を対象外にし、公開するものだけを ! で戻す（新しく作ったファイルは、ここに書かない限り git に入らない）。
+# 手元だけで使うもの（動画づくり、マイクの実験、レポート、ログ、録画、.env など）は、ここに書かないので入らない。
+
+/*
+
+!/.gitignore
+!/README.md
+!/pyproject.toml
+!/uv.lock
+
+# 踊るプログラム本体
+!/src/
+
+# 設定（既定値と実機用だけ。config/local.yaml などの手元の設定は入れない）
+!/config/
+/config/*
+!/config/default.yaml
+!/config/real.yaml
+
+# シミュレーターの起動
+!/scripts/
+/scripts/*
+!/scripts/sim.sh
+
+# デモ曲を作る道具と、README の結果を確かめる道具
+!/tools/
+/tools/*
+!/tools/_figstyle.py
+!/tools/make_songs.py
+!/tools/eval_offline.py
+!/tools/robot_check.py
+!/tools/robotics_analysis.py
+!/tools/plot_logs.py
+
+# 本体のテスト（手元だけの道具のテストは入れない）
+!/tests/
+/tests/*
+!/tests/test_*.py
+/tests/test_make_video.py
+/tests/test_tts.py
+
+# 公開するフォルダの中でも入れないもの
 __pycache__/
-*.pyc
-.pytest_cache/
+*.py[cod]
 *.egg-info/
-
-# プロジェクト内に閉じ込めたキャッシュ（torch / Hugging Face / matplotlib）
-.cache/
-
-# 実行ログ・録音・楽曲（著作権と容量のためコミットしない）
-logs/
-media/
+.pytest_cache/
+.DS_Store
+._*
+.env
+.env.*
 *.wav
 *.mp3
 *.m4a
-
-# 講義資料・レポート・設計メモ（公開しない）
-docs/
-
-# ローカル設定（ロボットの IP などを書く）
-config/local.yaml
-
-# macOS
-.DS_Store
-._*
+*.mov
+*.mp4
+*.npz

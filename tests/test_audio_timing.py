@@ -110,35 +110,6 @@ def test_robot_mic_source_keeps_the_time_axis(fill):
     assert sum(len(x) for x in src.tap) == len(audio)  # --save-audio で保存する音も同じ
 
 
-def test_filled_stream_has_no_drift_but_compressed_stream_does():
-    """End to end with the latency analysis of tools/mic_check.py: random clicks, 2% of the packets lost."""
-    mic_check = pytest.importorskip("mic_check")
-    rng = np.random.default_rng(1)
-    n = SR * 14
-    ref = np.zeros(n, dtype=np.float32)
-    t = 0.3
-    while t < 13.8:
-        i = int(t * SR)
-        ref[i:i + 200] += np.exp(-np.arange(200) / 40.0).astype(np.float32) * rng.choice([-1, 1], 200)
-        t += rng.uniform(0.25, 0.85)
-    n_packets = n // PACKET
-    lost = set(range(25, n_packets, 50))  # 50 個に1つ（2%）。どの区間でも同じ割合で失う
-    gf = GapFiller(SR)
-    filled, compressed = [], []
-    for i in range(n_packets):
-        if i in lost:
-            continue
-        chunk = ref[i * PACKET:(i + 1) * PACKET]
-        compressed.append(chunk)
-        filled.append(gf.push(chunk, i * PACKET / SR))
-    t_end = n / SR + 0.25  # 録音のタイムスタンプは 250 ms 遅い
-    res_fill = mic_check.local_lags(ref, n / SR, np.concatenate(filled), t_end, SR)
-    res_comp = mic_check.local_lags(ref, n / SR, np.concatenate(compressed), t_end, SR)
-    assert abs(res_fill["drift"]) < 0.002
-    assert np.allclose(res_fill["lag"][res_fill["good"]], 0.25, atol=0.003)
-    assert res_comp["drift"] == pytest.approx(-0.02, abs=0.004)  # 2% 失うと、遅れが 1 秒あたり 20 ms ずつ減る
-
-
 def test_lossy_stream_simulation():
     """tools/eval_offline.py --drop: compress shortens what has arrived by time t, fill keeps it."""
     ev = pytest.importorskip("eval_offline")

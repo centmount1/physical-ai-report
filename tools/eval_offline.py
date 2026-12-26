@@ -13,10 +13,10 @@
 
     uv run python tools/eval_offline.py media/songs/medley_demo.wav --drop 0.016 --drop-handling compress
 
-マイクで録った音（tools/mic_check.py --play <曲> --save の .npz、または reachy-music --play <曲> --save-audio の
-mic.npz）も、曲の時間軸に合わせてから同じように評価できる。正解は --truth で渡す。
+マイクで録った音（reachy-music --play <曲> --save-audio の mic.npz）も、曲の時間軸に合わせてから
+同じように評価できる。正解は --truth で渡す。
 
-    uv run python tools/eval_offline.py logs/mic_reachy_<日時>.npz --truth media/songs/medley_demo.beats.csv
+    uv run python tools/eval_offline.py logs/<日時>/mic.npz --truth media/songs/medley_demo.beats.csv
 """
 
 from __future__ import annotations
@@ -100,16 +100,10 @@ def load_recording(path: Path, sr: int) -> np.ndarray:
     if int(d["sr"]) != sr:
         raise SystemExit(f"録音のサンプリング周波数 {int(d['sr'])} Hz が設定 {sr} Hz と違います")
     mic = d["mic"].astype(np.float32)
-    if "song_t_end" in d.files:  # reachy-music --save-audio（入力の遅れは補正済み）
-        song_t_end = float(d["song_t_end"])
-        print(f"\n{path.name}: 録音の最後は曲の {song_t_end:.2f} 秒")
-    else:  # tools/mic_check.py --play --save: 再生した音と比べて遅れを求める
-        from mic_check import estimate_offset
-
-        ref, ref_t_end, mic_t_end = d["ref"], float(d["ref_t_end"]), float(d["mic_t_end"])
-        lag, corr = estimate_offset(ref, ref_t_end, mic, mic_t_end, sr)
-        song_t_end = mic_t_end - lag - (ref_t_end - (len(ref) - 1) / sr)
-        print(f"\n{path.name}: 入力の遅れ {lag * 1000:.0f} ms（相関 {corr:.2f}）で曲に合わせた")
+    if "song_t_end" not in d.files:
+        raise SystemExit(f"{path.name} には曲の時刻（song_t_end）がありません。reachy-music --play <曲> --save-audio で録ってください")
+    song_t_end = float(d["song_t_end"])  # reachy-music --save-audio（入力の遅れは補正済み）
+    print(f"\n{path.name}: 録音の最後は曲の {song_t_end:.2f} 秒")
     last = int(round(song_t_end * sr))
     first = last - (len(mic) - 1)
     audio = np.zeros(last + 1, dtype=np.float32)

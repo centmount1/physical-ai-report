@@ -154,43 +154,67 @@ def sync_table(run: Path, truth: Path | None = None) -> list[dict]:
     return rows
 
 
-def fig_sync(run: Path, table: list[dict], lead_s: float, out: Path) -> None:
+NOD_MIN_AMP = 1.0  # [deg] うなずきの拍の周期の成分がこれ以上ある区間だけ、うなずきの時刻を数える（首を回す技などは除く）
+
+
+def fig_sync(run: Path, table: list[dict], lead_s: float, out: Path, truth: Path | None = None) -> None:
+    """左: 区間の途中の 3 秒の頭の上下、右: テンポごとの、頭が一番下がる時刻と拍のずれ。
+
+    曲が鳴り始めた時刻（playback.json）と正解の拍があれば、拍は正解の拍、ずれも正解の拍に対して描く
+    （うなずきも描く）。なければ、拍の時計（PLL）の拍に対して描く。"""
     import matplotlib.pyplot as plt
 
     d, _ = read_csv(run / "motion.csv")
+    use_true = truth is not None and all("true_meas_z_ms" in r for r in table)
     fig, (ax_t, ax_d) = plt.subplots(1, 2, figsize=(7.2, 3.2), gridspec_kw={"width_ratios": [1.6, 1]})
     # 左: 区間の途中の 3 秒
     seg = table[min(1, len(table) - 1)]
     t0 = seg["t0"] + 4.0
     k = (d["t"] >= t0) & (d["t"] <= t0 + 3.0)
     km = k & np.isfinite(d["meas_z_mm"])
-    beat_idx = d["beat_index"][k]
-    beat_t = d["t"][k][1:][np.diff(beat_idx) > 0]
+    if use_true:
+        tr, _ = read_csv(truth)
+        beat_t = tr["t_s"] + playback_offset(run)  # 正解の拍を、ログの時刻で
+        beat_t = beat_t[(beat_t >= t0) & (beat_t <= t0 + 3.0)]
+    else:
+        beat_idx = d["beat_index"][k]
+        beat_t = d["t"][k][1:][np.diff(beat_idx) > 0]
     for i, bt in enumerate(beat_t):
-        ax_t.axvline(bt - t0, color=fs.AXIS, lw=1.0, label="拍" if i == 0 else None, zorder=0)
+        ax_t.axvline(bt - t0, color=fs.AXIS, lw=1.0, label=("拍（正解）" if use_true else "拍") if i == 0 else None,
+                     zorder=0)
     cmd, meas = d["cmd_z_mm"][k], d["meas_z_mm"][km]
     ax_t.plot(d["t"][k] - t0, cmd - cmd.mean(), color=fs.CATEGORICAL[0], label="指令")
     ax_t.plot(d["t"][km] - t0, meas - meas.mean(), color=fs.CATEGORICAL[1], marker="o", ms=3.5,
-              label="実測（10 Hz で記録）")
+              label="実測 上下 z（10 Hz で記録）" if use_true else "実測（10 Hz で記録）")
     ax_t.set_xlabel("時間 [秒]")
     ax_t.set_ylabel("頭の高さ z（平均からの差）[mm]")
     ax_t.set_title(f"頭の上下（{seg['bpm']:.0f} BPM の3秒間）")
     ax_t.grid(axis="x", visible=False)
-    # 右: テンポごとのずれ
+    # 右: テンポごとのずれ（点の色と形は左と同じ: 青 = 指令、橙の丸 = 実測の上下、橙の三角 = 実測のうなずき）
+    pre = "true_" if use_true else ""
     bpm = [r["bpm"] for r in table]
     ax_d.axhline(0, color=fs.INK2, lw=1.0)
     ax_d.axhline(-lead_s * 1000, color=fs.AXIS, lw=1.0)
     ax_d.text(min(bpm) - 6, -lead_s * 1000 + 6, f"指令は {lead_s:.2f} 秒早く出す", fontsize=7, color=fs.INK2,
               va="bottom")
     ax_d.text(min(bpm) - 6, 6, "拍ちょうど", fontsize=7, color=fs.INK2, va="bottom")
-    ax_d.scatter(bpm, [r["cmd_z_ms"] for r in table], s=34, color=fs.CATEGORICAL[0], edgecolors="white", zorder=3)
-    ax_d.scatter(bpm, [r["meas_z_ms"] for r in table], s=34, color=fs.CATEGORICAL[1], edgecolors="white", zorder=3)
+    ax_d.scatter(bpm, [r[f"{pre}cmd_z_ms"] for r in table], s=34, color=fs.CATEGORICAL[0], edgecolors="white",
+                 zorder=3)
+    ax_d.scatter(bpm, [r[f"{pre}meas_z_ms"] for r in table], s=34, color=fs.CATEGORICAL[1], edgecolors="white",
+                 zorder=3)
+    if use_true:
+        nods = [(r["bpm"], r["true_meas_pitch_ms"]) for r in table if r["meas_pitch_amp"] >= NOD_MIN_AMP]
+        if nods:
+            ax_d.scatter(*zip(*nods), s=40, marker="^", color=fs.CATEGORICAL[1], edgecolors="white", zorder=3,
+                         label="実測 うなずき pitch")
     ax_d.set_xlabel("BPM")
-    ax_d.set_ylabel("拍とのずれ [ms]")
-    ax_d.set_ylim(-200, 60)
+    ax_d.set_ylabel("正解の拍とのずれ [ms]" if use_true else "拍とのずれ [ms]")
+    ax_d.set_ylim(-260 if lead_s > 0.18 else -200, 60)
     ax_d.set_xlim(min(bpm) - 8, max(bpm) + 8)
     ax_d.set_title("頭が一番下がる時刻（負 = 拍より前）")
-    fig.legend(*ax_t.get_legend_handles_labels(), loc="lower center", ncol=3, bbox_to_anchor=(0.5, -0.07))
+    handles, labels = ax_t.get_legend_handles_labels()
+    h2, l2 = ax_d.get_legend_handles_labels()
+    fig.legend(handles + h2, labels + l2, loc="lower center", ncol=len(labels + l2), bbox_to_anchor=(0.5, -0.07))
     fig.tight_layout()
     fs.save(fig, out)
 
@@ -200,7 +224,7 @@ def main() -> int:
     ap.add_argument("--run", type=Path, help="実機のダンスのログ（テンポの追従と技の切り替え）")
     ap.add_argument("--truth", type=Path, help="曲の拍の正解（<曲>.beats.csv）")
     ap.add_argument("--offline", type=Path, help="tools/eval_offline.py の結果（logs/eval/<曲>.csv）")
-    ap.add_argument("--sync-run", type=Path, help="同期を調べるログ（技を固定した回がよい。既定は --run）")
+    ap.add_argument("--sync-run", type=Path, help="同期を調べるログ（既定は --run）")
     ap.add_argument("--out-dir", type=Path, default=ROOT / "logs" / "figures")
     args = ap.parse_args()
     fs.setup()
@@ -218,7 +242,7 @@ def main() -> int:
             if "true_meas_z_ms" in r:
                 print(f"      本当の拍に対して: 上下 z 実測 {r['true_meas_z_ms']:+4.0f} ms、"
                       f"うなずき pitch 実測 {r['true_meas_pitch_ms']:+4.0f} ms")
-        fig_sync(sync_run, table, lead, args.out_dir / "fig_sync.png")
+        fig_sync(sync_run, table, lead, args.out_dir / "fig_sync.png", args.truth)
     args.out_dir.mkdir(parents=True, exist_ok=True)
     (args.out_dir / "logs_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1))
     return 0

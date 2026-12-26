@@ -201,7 +201,7 @@ class ReachyMicSource(AudioSource):
         self.cfg = cfg
         self.bridge = bridge
         self.gaps: GapFiller | None = None
-        self.trace = False  # True: バッファごとの時刻を記録する（tools/mic_check.py の診断用）
+        self.trace = False  # True: バッファごとの時刻を記録する（音声の欠けを調べるとき用）
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
