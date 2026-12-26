@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import json
 import subprocess
 import sys
 import unicodedata
@@ -32,7 +33,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import _figstyle as fs  # noqa: E402
 from mic_check import onset_envelope  # noqa: E402
-from plot_logs import playback_offset, read_csv  # noqa: E402
+from plot_logs import playback_offset, read_csv, sync_table  # noqa: E402
 
 from reachy_music.moves import ANTENNA_MOVES, BODY_MOVES, HEAD_MOVES  # noqa: E402
 
@@ -354,22 +355,24 @@ def slide(title: str, lines: list[str] = (), image: Path | None = None, note: st
     else:
         draw.text((90, 60), title, font=font(54, bold=True), fill=INK)
         fig = Image.open(image).convert("RGB")
-        scale = min((W - 180) / fig.width, (H - 300) / fig.height)
+        note_h = (38 * 1.35 * len(note.split("\n")) + 40) if note else 0
+        scale = min((W - 180) / fig.width, (H - 160 - 70 - note_h - 20) / fig.height)
         fig = fig.resize((int(fig.width * scale), int(fig.height * scale)), Image.LANCZOS)
         img.paste(fig, ((W - fig.width) // 2, 160))
         if note:
-            center_text(draw, W / 2, H - 110, note, font(38), INK)
+            f = fit_font(draw, note, W - 160, 38)
+            center_text(draw, W / 2, H - 70 - f.size * 1.35 * len(note.split("\n")), note, f, INK)
     return np.asarray(img)
 
 
-def system_slide() -> np.ndarray:
+def system_slide(lead_s: float) -> np.ndarray:
     from PIL import Image, ImageDraw
 
     img = Image.new("RGB", (W, H), WHITE)
     draw = ImageDraw.Draw(img)
     draw.text((90, 60), "しくみ", font=font(54, bold=True), fill=INK)
     boxes = [("曲の音声", "Mac で再生", "した音"), ("AI（beat_this）", "拍・小節の頭・拍子", "0.5 秒ごとに推定"),
-             ("拍の時計（PLL）", "なめらかな拍に", "0.16 秒先読み"), ("振付", "首・アンテナ・体の", "技を組み合わせる"),
+             ("拍の時計（PLL）", "なめらかな拍に", f"{lead_s:.2f} 秒先読み"), ("振付", "首・アンテナ・体の", "技を組み合わせる"),
              ("Reachy Mini", "50 Hz で指令", "（Wi-Fi）")]
     bw, bh, gap = 300, 230, 62
     x0 = (W - (bw * len(boxes) + gap * (len(boxes) - 1))) / 2
@@ -384,7 +387,8 @@ def system_slide() -> np.ndarray:
             ax, ay = x + bw + 10, y0 + bh / 2
             draw.line((ax, ay, ax + gap - 22, ay), fill=INK2, width=5)
             draw.polygon([(ax + gap - 20, ay - 14), (ax + gap - 20, ay + 14), (ax + gap - 4, ay)], fill=INK2)
-    center_text(draw, W / 2, 720, "ロボットは指令から約 0.16 秒遅れて動く（実測）。\nその分だけ先に指令を出して、頭が拍ちょうどに来るようにする。",
+    center_text(draw, W / 2, 720, "ロボットは指令から 0.16〜0.2 秒遅れて動く（実測。体も回すと遅れが増える）。\n"
+                f"その分だけ（この動画では {lead_s:.2f} 秒）先に指令を出して、頭が拍ちょうどに来るようにする。",
                 font(38), INK)
     return np.asarray(img)
 
@@ -447,16 +451,21 @@ def build(args: argparse.Namespace) -> Path:
             print(f"曲の始まり: カメラの {song_in_cam:.3f} 秒（相関のはっきりさ {clarity:.1f}。1.3 未満なら映像で確かめ、ずれていれば --song-start で指定）")
 
     seg_t0, seg_t1 = -args.pre, tl.song_end + args.post  # 本番の区間（曲の時刻）
+    lead_s = json.loads((args.run / "config.json").read_text())["sync"]["lead_s"]
+    sync_note = "技を1つに固定した回（図）：頭が一番下がる時刻は、4曲すべてで拍から ±6 ms 以内"
+    nods = [r["true_meas_pitch_ms"] for r in sync_table(args.run, args.truth)
+            if "true_meas_pitch_ms" in r and r["meas_pitch_amp"] >= 1.0]  # うなずきが拍の動きになっている曲
+    if nods:
+        sync_note += f"\nこの動画の回：うなずきは本当の拍から ±{max(abs(v) for v in nods):.0f} ms 以内（{len(nods)}曲）"
     caps = captions(tl, args.pre, args.post)
     panel = Panel(tl)
 
     slides_before = [(slide("音楽を聴いて踊る Reachy Mini\nAI による拍の推定と、遅れを先回りする同期",
                             ["PAI最終課題_centmount2"]), args.title_s),
-                     (system_slide(), args.system_s)]
+                     (system_slide(lead_s), args.system_s)]
     fig_dir = args.figures
     slides_after = [
-        (slide("結果：拍との同期", image=fig_dir / "fig_sync.png",
-               note="頭が一番下がる時刻は、96〜150 BPM のすべてで拍から ±6 ms 以内"), args.result_s),
+        (slide("結果：拍との同期", image=fig_dir / "fig_sync.png", note=sync_note), args.result_s),
         (slide("結果：テンポの追従", image=fig_dir / "fig_tempo.png",
                note="テンポや拍子が変わっても追従し、曲が変わるたびに技を切り替える"), args.result_s),
         (slide("コード", ["https://github.com/centmount1/physical-ai-report",

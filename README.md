@@ -164,7 +164,7 @@ SDK の匿名の利用統計を送らない場合は、`DO_NOT_TRACK=1 REACHY_MI
 | `--set choreo.style_mode=fixed --set choreo.head_move=nod` | 技を固定する（首 `sway nod tilt circle bounce look`、アンテナ `mirror lean flap wave ping tick`、体 `bar half twist still`） |
 | `--backend metronome --bpm 120` | AI を使わず固定テンポで動かす（ロボットの確認用） |
 | `--duration 30` | 30 秒で終了する |
-| `--lead 0.16` | 遅れの先回り時間 [s] |
+| `--lead 0.20` | 遅れの先回り時間 [s]（既定は config/real.yaml の 0.20） |
 | `--set KEY=VALUE` | 任意の設定を上書きする（全項目は `config/default.yaml`） |
 
 ## ツール
@@ -205,7 +205,8 @@ SDK の匿名の利用統計を送らない場合は、`DO_NOT_TRACK=1 REACHY_MI
   - 音声ファイル（110 BPM）とメドレーで、拍に合わせて踊ることを目で確かめました。
   - Mac のマイクでも 128.0 BPM（信頼度 1.0）で同期しました。
   - メドレーでは各曲を 96.0 / 127.6 / 107.9（3拍子）/ 150.0 BPM と推定し、曲が変わるたびに技が切り替わりました（4回）。
-  - 拍との同期（`tools/plot_logs.py`）: 指令は拍より 0.16 秒早く出しています。頭が一番下がる時刻（実測）は、96〜150 BPM の4曲すべてで拍から ±6 ms 以内でした。
+  - 拍との同期（`tools/plot_logs.py`）: 技を1つに固定し、指令を拍より 0.16 秒早く出した回では、頭が一番下がる時刻（実測）は、96〜150 BPM の4曲すべてで拍から ±6 ms 以内でした。
+  - 技を組み合わせて体も回すと、遅れが約 40 ms 増えます。そこで先読みを 0.20 秒にしました（`config/real.yaml`）。動画を撮った 3 テイクでは、どれも、うなずきは本当の拍から ±9 ms 以内、上下は 15〜38 ms 早めでした。
   - 上の実機の結果は、音声ファイルを Mac で再生しながら解析したもの（`--audio file`）と、Mac のマイクで聴いたものです。
 - **ロボットのマイクで起きる音声の欠け**（メドレー、`tools/eval_offline.py --drop`）:
 
@@ -243,7 +244,7 @@ SDK の匿名の利用統計を送らない場合は、`DO_NOT_TRACK=1 REACHY_MI
 | ファイル | 内容 |
 |---|---|
 | `config/default.yaml` | すべての設定の既定値（説明つき） |
-| `config/real.yaml` | 実機用（遅れの実測値と先読み時間） |
+| `config/real.yaml` | 実機用（遅れの実測値と先読み時間 0.20 秒） |
 | `config/host_mic.yaml` | Mac のマイクを使うとき（入力の遅れ 0.05 秒） |
 | `config/reachy_mic.yaml` | ロボットのマイクを使うとき（受信バッファ 80 ms での入力の遅れ 0.29 秒） |
 | `config/local.yaml` | 手元だけの設定（ホスト名など。git の管理外） |
